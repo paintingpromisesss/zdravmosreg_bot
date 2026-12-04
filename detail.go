@@ -44,7 +44,7 @@ func portalRequest(ctx context.Context, c config, method, path string, q url.Val
  if err!=nil { return nil,errors.New("cannot construct portal request") }
  req.Header.Set("Accept","application/json")
  req.Header.Set("Content-Type","application/json")
- if method==http.MethodPost { req.Header.Set("Origin","https://zdrav.mosreg.ru") }
+ if method==http.MethodPost || method==http.MethodDelete { req.Header.Set("Origin","https://zdrav.mosreg.ru") }
  req.Header.Set("User-Agent","ZdravMosregWatcher/0.2")
  // Account authorization is attached by readRecords, after obtaining a valid session.
  if account && c.Auth == nil { return nil, errors.New("account session is not configured") }
@@ -110,6 +110,7 @@ type bookingResult struct {
 }
 
 type record struct {
+ ID string `json:"id"`
  Status string `json:"status"`
  Date string `json:"date_record"`
  Time string `json:"time_record"`
@@ -187,6 +188,7 @@ func listAppointments(ctx context.Context,c config)error{
   if normalize(r.Status)=="активный"{active++}
  }
  fmt.Printf("Records API OK; records: %d; active: %d\n",len(records),active)
+ for _,r:=range records { if normalize(r.Status)=="активный" { fmt.Printf("%s | department=%q | id=%q\n",recordLabel(r),recordDepartment(r),r.ID) } }
  if err:=checkRecords(records,c.Department);err!=nil{
   fmt.Printf("Booking eligibility: %v\n",err)
  }else{fmt.Println("Booking eligibility: no active booking detected for configured department")}

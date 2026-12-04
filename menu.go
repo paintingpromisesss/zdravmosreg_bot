@@ -3,6 +3,8 @@ package main
 import (
  "bytes"
  "context"
+ "crypto/rand"
+ "encoding/hex"
  "encoding/json"
  "errors"
  "fmt"
@@ -178,6 +180,10 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
  var blockedUntil,lastFetch,lastRecords time.Time
  var cachedRecords []record
  var recordsErr error
+ var cancelChoices map[string]record
+ var pendingCancel record
+ var cancelConfirm string
+ var cancelDeadline time.Time
  lastErr:="нет"
  authAlerted:=false
  autoStopped:=false
@@ -254,7 +260,26 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
   s=candidate;reply(msg,settings);return true
  }
  handle:=func(text string){
-  switch strings.TrimSpace(text){
+  text=strings.TrimSpace(text)
+  if text==cancelConfirm && cancelConfirm!="" {
+   selected:=pendingCancel;cancelConfirm="";cancelChoices=nil;pendingCancel=record{}
+   if time.Now().After(cancelDeadline)||time.Now().Before(blockedUntil){reply("Подтверждение истекло или портал просит подождать. Запись не отменена.",false);return}
+   e:=cancelAppointment(ctx,client,c,selected)
+   lastRecords=time.Time{};cachedRecords=nil;recordsErr=nil
+   if e!=nil{var re *retryError;if errors.As(e,&re){blockedUntil=time.Now().Add(re.wait);if blockedUntil.After(next){next=blockedUntil}};reply("Отмена не подтверждена. Проверь личный кабинет; повторного запроса автоматически не будет.",false);log.Printf("cancellation: %v",e)}else{reply("Запись отменена и проверена через API:\n"+recordLabel(selected),false)}
+   return
+  }
+  if selected,ok:=cancelChoices[text];ok {
+   cancelChoices=nil;cancelConfirm="";pendingCancel=record{}
+   if time.Now().After(cancelDeadline){reply("Выбор устарел. Открой «Мои записи» снова.",false);return}
+   var nonce [8]byte;if _,e:=rand.Read(nonce[:]);e!=nil{reply("Не удалось создать подтверждение.",false);return}
+   pendingCancel=selected;cancelConfirm="Подтвердить отмену "+hex.EncodeToString(nonce[:]);cancelDeadline=time.Now().Add(2*time.Minute)
+   if e:=tgCall(ctx,client,c,"sendMessage",map[string]any{"chat_id":c.Chat,"text":"Отменить именно эту запись?\n"+recordLabel(selected),"reply_markup":map[string]any{"keyboard":[][]string{{cancelConfirm},{"Не отменять"}},"resize_keyboard":true}},nil);e!=nil{cancelConfirm="";pendingCancel=record{}}
+   return
+  }
+  // Every unrelated command abandons a pending cancellation.
+  cancelChoices=nil;cancelConfirm="";pendingCancel=record{}
+  switch text{
   case "/start","/menu","Меню":reply("Управление мониторингом. Выбери действие.",false)
   case "/status","Статус":reply(statusText(s,c,next,lastErr),false)
   case "/check","Проверить сейчас":check(true)
@@ -262,7 +287,27 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
    if s.LastAt.IsZero(){reply("Снимка пока нет. Нажми «Проверить сейчас».",false);return}
    reply("Снимок от "+s.LastAt.In(msk).Format("02.01 15:04 МСК")+"\n"+formatSlots(s.Last,time.Now())+"\n"+portalURL+"?departmentId="+url.QueryEscape(c.Department),false)
   case "/appointments","Мои записи":
-   rs,e:=records();if e!=nil{reply("Не удалось получить записи. Проверь авторизацию или повтори позже.",false)}else{reply(appointmentsText(rs,c),false)}
+   rs,e:=records();if e!=nil{reply("Не удалось получить записи. Проверь авторизацию или повтори позже.",false);return}
+   if env("BOOK_MODE","notify")!="notify"{reply(appointmentsText(rs,c)+"\nДля отмены сначала отключи автозапись.",false);return}
+   var nonce [8]byte
+   if _,e:=rand.Read(nonce[:]);e!=nil{reply(appointmentsText(rs,c),false);return}
+   choices:=map[string]record{}
+   keys:=[][]string{}
+   for _,r:=range rs{
+    if len(keys)>=15{break}
+    selected,e:=selectCancelable(rs,r.ID,time.Now());if e!=nil{continue}
+    label:=fmt.Sprintf("Отмена %d · %s",len(keys)+1,hex.EncodeToString(nonce[:]))
+    choices[label]=selected
+    keys=append(keys,[]string{label})
+   }
+   if len(keys)==0{reply(appointmentsText(rs,c),false);return}
+   var b strings.Builder
+   b.WriteString("Активные записи. Для отмены выбери номер; потребуется подтверждение.\n")
+   for _,row:=range keys{fmt.Fprintf(&b,"%s — %s\n",strings.Split(row[0]," · ")[0],recordLabel(choices[row[0]]))}
+   keys=append(keys,[]string{"Меню"})
+   cancelChoices=choices;cancelDeadline=time.Now().Add(2*time.Minute)
+   if e:=tgCall(ctx,client,c,"sendMessage",map[string]any{"chat_id":c.Chat,"text":b.String(),"reply_markup":map[string]any{"keyboard":keys,"resize_keyboard":true}},nil);e!=nil{cancelChoices=nil}
+  case "Не отменять":reply("Отмена не выполнена.",false)
   case "/pause","Пауза":
    candidate:=s;candidate.Paused=true;change(candidate,"Мониторинг на паузе. Ручная проверка доступна.",false)
   case "/resume","Возобновить":
