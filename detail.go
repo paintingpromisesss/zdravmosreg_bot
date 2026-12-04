@@ -46,8 +46,8 @@ func portalRequest(ctx context.Context, c config, method, path string, q url.Val
  req.Header.Set("Content-Type","application/json")
  if method==http.MethodPost { req.Header.Set("Origin","https://zdrav.mosreg.ru") }
  req.Header.Set("User-Agent","ZdravMosregWatcher/0.2")
- // Optional own account authorization, only for the existing-records endpoint.
- if account && env("PORTAL_AUTHORIZATION","")!="" { req.Header.Set("Authorization",env("PORTAL_AUTHORIZATION","")) }
+ // Account authorization is attached by readRecords, after obtaining a valid session.
+ if account && c.Auth == nil { return nil, errors.New("account session is not configured") }
  return req,nil
 }
 
@@ -121,11 +121,29 @@ func readRecords(ctx context.Context,client *http.Client,c config)([]record,erro
  start:=now.AddDate(0,0,-1)
  end:=start.AddDate(0,0,30)
  q:=url.Values{"dateFrom":{start.Format("2006-01-02")},"dateTo":{end.Format("2006-01-02")}}
- req,err:=portalRequest(ctx,c,http.MethodGet,"/entry",q,nil,true)
+ if c.Auth==nil { return nil, &sessionError{msg:"account session is not configured; booking refused",rejected:true} }
+ token,err:=c.Auth.authorization(ctx,client,false)
  if err!=nil{return nil,err}
- resp,err:=portalDo(client,req,c)
+ send:=func(token string)(*http.Response,error){
+  req,err:=portalRequest(ctx,c,http.MethodGet,"/entry",q,nil,true)
+  if err!=nil{return nil,err}
+  req.Header.Set("Authorization",token)
+  return portalDo(client,req,c)
+ }
+ resp,err:=send(token)
  if err!=nil{return nil,err}
+ // Retry ONLY this read, once, after a fresh session. Never replay a booking POST.
+ if (resp.StatusCode==401||resp.StatusCode==403) && c.Auth.seed!="" {
+  resp.Body.Close()
+  token,err=c.Auth.authorization(ctx,client,true)
+  if err!=nil{return nil,err}
+  resp,err=send(token)
+  if err!=nil{return nil,err}
+ }
  defer resp.Body.Close()
+ if resp.StatusCode==401||resp.StatusCode==403{
+  return nil,&sessionError{msg:fmt.Sprintf("existing records HTTP %d; booking refused",resp.StatusCode),rejected:true}
+ }
  if resp.StatusCode!=200 {
   var er struct{ MessageCode json.RawMessage `json:"message_code"` }
   _=json.NewDecoder(io.LimitReader(resp.Body,1<<20)).Decode(&er)
@@ -135,7 +153,7 @@ func readRecords(ctx context.Context,client *http.Client,c config)([]record,erro
    var s string
    if json.Unmarshal(er.MessageCode,&s)==nil { fmt.Sscanf(s,"%d",&code) }
   }
-  return nil,fmt.Errorf("existing records HTTP %d; message_code=%d; Authorization configured=%t; booking refused",resp.StatusCode,code,env("PORTAL_AUTHORIZATION","")!="")
+  return nil,fmt.Errorf("existing records HTTP %d; message_code=%d; Authorization configured=%t; booking refused",resp.StatusCode,code,token!="")
  }
  var records struct{Items *[]record `json:"items"`}
  if json.NewDecoder(io.LimitReader(resp.Body,4<<20)).Decode(&records)!=nil || records.Items==nil {return nil,errors.New("cannot validate existing bookings")}

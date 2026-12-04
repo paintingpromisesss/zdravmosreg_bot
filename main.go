@@ -28,6 +28,7 @@ type config struct {
 	Doctor, Department, LPU, Kind, Polis, Birthday, Token, Chat, State string
 	Interval time.Duration
 	Days int
+	Auth *sessionManager
 }
 
 func env(key, fallback string) string {
@@ -39,7 +40,7 @@ func loadConfig(check bool) (config, error) {
 	c := config{
 		Doctor: env("DOCTOR_NAME", ""), Department: env("DEPARTMENT_ID", "76"),
 		LPU: env("LPU_CODE", ""), Kind: env("APPOINTMENT_TYPE", "Прием пациентов с 18 лет"),
-		Polis: env("POLIS_NUMBER", ""), Birthday: env("BIRTHDAY", ""),
+		Polis: strings.Join(strings.Fields(env("POLIS_NUMBER", "")), ""), Birthday: env("BIRTHDAY", ""),
 		Token: env("TELEGRAM_BOT_TOKEN", ""), Chat: env("TELEGRAM_CHAT_ID", ""),
 		State: env("STATE_FILE", "./data/state.json"),
 	}
@@ -50,10 +51,14 @@ func loadConfig(check bool) (config, error) {
 	if err != nil || c.Days < 1 || c.Days > 21 { return c, errors.New("SCHEDULE_DAYS must be 1..21") }
 	if c.Doctor == "" { return c, errors.New("DOCTOR_NAME is required") }
 	if (c.Polis == "") != (c.Birthday == "") { return c, errors.New("set both POLIS_NUMBER and BIRTHDAY, or neither") }
+	for _, r := range c.Polis {
+		if r < '0' || r > '9' { return c, errors.New("POLIS_NUMBER must contain digits (spaces are ignored)") }
+	}
 	if c.Birthday != "" {
 		if _, err := time.Parse("2006-01-02", c.Birthday); err != nil { return c, errors.New("BIRTHDAY must be YYYY-MM-DD") }
 	}
 	if !check && (c.Token == "" || c.Chat == "") { return c, errors.New("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required") }
+	c.Auth = newSessionManager(c.State, env("PORTAL_AUTHORIZATION", ""), env("PORTAL_REFRESH_TOKEN", ""))
 	return c, nil
 }
 
@@ -279,6 +284,7 @@ func run(ctx context.Context, c config, check bool) error {
 	old, err := readState(c.State)
 	if err != nil { return err }
 	log.Printf("watcher started; interval=%s; authorized policy mode=%t",c.Interval,c.Polis!="")
+	authAlerted := false
 	for {
 		wait := c.Interval
 		current, err := fetch(ctx, client, c)
@@ -287,7 +293,15 @@ func run(ctx context.Context, c config, check bool) error {
 				if handled, bookErr := autoBook(ctx, client, c, current); handled {
 					if bookErr != nil { log.Printf("booking stopped: %v", bookErr) }
 					<-ctx.Done(); return nil
-				} else if bookErr != nil { log.Printf("booking skipped: %v",bookErr) }
+				} else if bookErr != nil {
+					log.Printf("booking skipped: %v",bookErr)
+					var authErr *sessionError
+					if errors.As(bookErr, &authErr) && authErr.rejected && !authAlerted {
+						if e := notify(ctx, client, c, "Сессия ЗдравМосРег отклонена. Автозапись приостановлена; мониторинг талонов продолжается. Обновите токен локально и перезапустите сервис."); e == nil { authAlerted = true } else { log.Print("authorization notification delivery failed") }
+					}
+					var retry *retryError
+					if errors.As(bookErr, &retry) { wait = max(wait, retry.wait) }
+				}
 			}
 			changes := increases(old,current)
 			if len(changes)>0 { err = notify(ctx,client,c,message(c,changes)) }
@@ -313,12 +327,19 @@ func main() {
 	check := flag.Bool("check",false,"one read-only check, no notifications or state updates")
 	book := flag.String("book","","explicitly book one exact slot: YYYY-MM-DDTHH:MM")
 	appointments := flag.Bool("appointments",false,"read-only existing records check")
+	authCheck := flag.Bool("auth-check",false,"refresh own session and check existing records; no booking")
 	flag.Parse()
-	c,err := loadConfig(*check || *book != "" || *appointments)
+	c,err := loadConfig(*check || *book != "" || *appointments || *authCheck)
 	if err != nil { log.Fatal(err) }
 	ctx,stop := signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
 	defer stop()
-	if (*check && *book != "") || (*appointments && (*check || *book != "")) { log.Fatal("choose one of -check, -appointments, -book") }
+	modes := 0
+	for _, enabled := range []bool{*check, *book != "", *appointments, *authCheck} { if enabled { modes++ } }
+	if modes > 1 { log.Fatal("choose one of -check, -appointments, -auth-check, -book") }
+	if *authCheck {
+		if c.Auth.seed == "" { log.Fatal("PORTAL_REFRESH_TOKEN required for -auth-check") }
+		if err := listAppointments(ctx,c); err != nil { log.Fatal(err) }; return
+	}
 	if *appointments { if err := listAppointments(ctx,c); err != nil { log.Fatal(err) }; return }
 	if *book != "" { if err := manualBook(ctx,c,*book); err != nil { log.Fatal(err) }; return }
 	if !*check { if err := validateMode(c); err != nil { log.Fatal(err) } }
