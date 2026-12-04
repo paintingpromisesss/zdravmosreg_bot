@@ -78,7 +78,7 @@ func sendInline(ctx context.Context,client *http.Client,c config,msg string,rows
 }
 func sendConfirmation(ctx context.Context,client *http.Client,c config,a *inlineActions,x inlineAction,msg,label string)error{
  a.clearConfirmation()
- rows:=[][]inlineButton{{a.button(label,x,2*time.Minute)},{a.button("Не выполнять",inlineAction{kind:"abort"},2*time.Minute)}}
+ rows:=[][]inlineButton{{a.button(label,x,2*time.Minute)},{a.button("Назад",inlineAction{kind:"abort",record:x.record,when:x.when},2*time.Minute)}}
  if e:=a.show(ctx,client,c,msg,rows);e!=nil{a.clearConfirmation();return e}
  return nil
 }
@@ -106,7 +106,7 @@ func sendSlotButtons(ctx context.Context,client *http.Client,c config,a *inlineA
  filtered:=make([]string,0,len(keys))
  for _,key:=range keys{if t,e:=slotTime(key);e==nil&&t.After(now)&&s.Counts[key]>0{filtered=append(filtered,key)}}
  keys=filtered
- if len(keys)==0{return deliver(msg+"\n\nСвободных талонов нет.",backRows())}
+ if len(keys)==0{return deliver(msg+"\n\nСвободных талонов нет.",[][]inlineButton{{navButton("Проверить","check")},{navButton("Мои записи","records"),navButton("Меню","home")}})}
  pages:=(len(keys)+slotPageSize-1)/slotPageSize
  page=max(0,min(page,pages-1))
  start:=page*slotPageSize

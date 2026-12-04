@@ -197,7 +197,7 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
   if e:=actions.show(ctx,client,c,msg,homeRows(s.Paused));e!=nil{log.Print("Telegram panel delivery failed")}
  }
  settingsView:=func(note string){
-  msg:="Настройки\n\nИнтервал и фильтр уведомлений."
+  msg:="Настройки\n\nРаньше записи — только талоны до ближайшей активной записи. Если записи нет, уведомления обо всех новых."
   if note!=""{msg=note+"\n\n"+msg}
   if e:=actions.show(ctx,client,c,msg,settingsRows(s,c));e!=nil{log.Print("Telegram settings delivery failed")}
  }
@@ -284,10 +284,10 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
   case "/status","Статус":home("")
   case "/check","Проверить сейчас":check(true)
   case "/slots","Свободные талоны":
-   if s.LastAt.IsZero()||!validSlotSnapshot(c,s.Last){reply("Актуального снимка пока нет. Нажми «Проверить сейчас».",false);return}
+   if s.LastAt.IsZero()||!validSlotSnapshot(c,s.Last){home("Расписание ещё не загружено.");return}
    if e:=sendSlotButtons(ctx,client,c,actions,s.Last,availableKeys(s.Last,time.Now()),0,"Талоны · "+s.LastAt.In(msk).Format("02.01 15:04"),true);e!=nil{log.Print("slot menu delivery failed")}
   case "/appointments","Мои записи":
-   rs,e:=records();if e!=nil{reply("Не удалось получить записи. Проверь авторизацию или повтори позже.",false);return}
+   rs,e:=records();if e!=nil{reply("Не удалось загрузить записи. Попробуй позже.",false);return}
    if e:=sendRecordButtons(ctx,client,c,actions,rs);e!=nil{log.Print("record menu delivery failed")}
   case "/pause","Пауза":
    candidate:=s;candidate.Paused=true;if change(candidate,"",false){home("")}
@@ -305,7 +305,7 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
    candidate:=s;candidate.IntervalMinutes=n
    if change(candidate,"",true){next=time.Now().Add(s.interval(c));if blockedUntil.After(next){next=blockedUntil};settingsView("")}
   case "Свернуть":
-   if e:=actions.show(ctx,client,c,"Меню свёрнуто. Мониторинг не изменён.",[][]inlineButton{{navButton("Открыть меню","home")}});e!=nil{log.Print("collapse failed")}
+   if e:=actions.show(ctx,client,c,"Меню свёрнуто",[][]inlineButton{{navButton("Открыть меню","home")}});e!=nil{log.Print("collapse failed")}
   default:home("")
   }
  }
@@ -332,7 +332,7 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
    if env("BOOK_MODE","notify")!="notify"{reply("Ручные действия доступны в BOOK_MODE=notify.",false);return}
    if time.Now().Before(blockedUntil){reply("Портал временно ограничил запросы. Повтори позже.",false);return}
    if act.kind=="book-select"{
-    if !validSlotSnapshot(c,act.snap)||!act.when.After(time.Now()){reply("Талон устарел. Открой свободные талоны снова.",false);return}
+    if !validSlotSnapshot(c,act.snap)||!act.when.After(time.Now()){reply("Талон устарел. Обнови расписание.",false);return}
     rs,e:=records()
     if e!=nil{reply("Не удалось проверить активные записи. Бронирование недоступно.",false);return}
     if e:=checkRecords(rs,c.Department);e!=nil{
@@ -347,7 +347,7 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
    }
   case "abort":
    actions.clearConfirmation()
-   home("Действие отменено.")
+   if act.record.ID!=""{handle("Мои записи")}else if !act.when.IsZero(){handle("Свободные талоны")}else{home("Действие отменено.")}
   case "cancel-confirm","book-confirm":
    actions.clearConfirmation()
    // Clear the visible confirmation before mutation; token is already consumed.

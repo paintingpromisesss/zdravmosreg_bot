@@ -49,13 +49,17 @@ func (a *inlineActions) show(ctx context.Context,client *http.Client,c config,ms
   // A failed callback edit must not create another message or permit a mutation.
   if a.targetID!=0||!errors.Is(e,errScreenMissing){return e}
  }
- // Migrate old persistent keyboards once, using the same message as the panel.
- var sent struct{ID int64 `json:"message_id"`}
- if e:=tgCall(ctx,client,c,"sendMessage",map[string]any{"chat_id":c.Chat,"text":"Меню","reply_markup":map[string]any{"remove_keyboard":true}},&sent);e!=nil{return e}
+ // Telegram only supports editing messages without markup or with inline markup.
+ // Remove a legacy reply keyboard once, then create an editable inline panel.
+ var migration,sent struct{ID int64 `json:"message_id"`}
+ if a.panelID==0{
+  if e:=tgCall(ctx,client,c,"sendMessage",map[string]any{"chat_id":c.Chat,"text":"Меню теперь в сообщении ниже.","reply_markup":map[string]any{"remove_keyboard":true}},&migration);e!=nil{return e}
+ }
+ if e:=tgCall(ctx,client,c,"sendMessage",map[string]any{"chat_id":c.Chat,"text":msg,"reply_markup":map[string]any{"inline_keyboard":rows},"link_preview_options":map[string]any{"is_disabled":true}},&sent);e!=nil{return e}
  if sent.ID<=0{return errors.New("invalid panel message ID")}
  a.panelID=sent.ID
  if a.onPanel!=nil{a.onPanel(sent.ID)}
- return edit(sent.ID)
+ return nil
 }
 func uiError(e error)string{
  if e==nil{return ""}

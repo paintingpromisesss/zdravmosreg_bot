@@ -18,7 +18,12 @@ func TestScreenEditsAndMigration(t *testing.T){
   method:=r.URL.Path
   calls=append(calls,method)
   if method=="/bottest/sendMessage"{
-   if body["reply_markup"].(map[string]any)["remove_keyboard"]!=true{t.Fatal("old keyboard not removed")}
+   markup:=body["reply_markup"].(map[string]any)
+   if len(calls)==1{
+    if markup["remove_keyboard"]!=true{t.Fatal("old keyboard not removed")}
+    return response(200,`{"ok":true,"result":{"message_id":41}}`),nil
+   }
+   if markup["inline_keyboard"]==nil{t.Fatal("inline panel missing")}
    return response(200,`{"ok":true,"result":{"message_id":42}}`),nil
   }
   if body["message_id"]!=float64(42)&&body["message_id"]!=float64(99){t.Fatal("wrong target")}
