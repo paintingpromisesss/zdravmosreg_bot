@@ -1,6 +1,8 @@
 .env
 .env.*
 !.env.example
-data/
-watcher
+/data/
+/watcher
+/bin/
 *.exe
+*.har

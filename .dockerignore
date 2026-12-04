@@ -1,5 +1,9 @@
 .git
+.github
 .env
 .env.*
-data
-watcher
+data/
+bin/
+/watcher
+*.har
+docs/
