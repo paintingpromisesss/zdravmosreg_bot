@@ -1,0 +1,16 @@
+services:
+  watcher:
+    build: .
+    env_file: .env
+    environment:
+      STATE_FILE: /data/state.json
+    restart: unless-stopped
+    volumes:
+      - state:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  state:
