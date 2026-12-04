@@ -80,3 +80,29 @@ func TestPolicySpaces(t *testing.T){
  c,e:=loadConfig(true)
  if e!=nil||c.Polis!="1234567890123456"{t.Fatal("policy normalization failed")}
 }
+
+func TestRefreshDiagnostic(t *testing.T){
+ for _,tc:=range []struct{body,contentType,want string}{
+  {`{"code":403,"message_code":"42","message":"refresh token expired SECRET"}`,"application/json","response=json; code=403; message_code=42; hint=expired"},
+  {`{"error":"invalid_grant","error_description":"SECRET"}`,"application/json","response=json; hint=invalid_grant"},
+  {`{"message":"SECRET","token":"SECRET"}`,"application/json","response=json"},
+  {"<html>SECRET</html>","text/html","response=html"},
+  {"SECRET","text/plain","response=non-json"},
+  {"","text/plain","response=empty"},
+ }{
+  r:=response(403,tc.body);r.Header.Set("Content-Type",tc.contentType)
+  if got:=refreshDiagnostic(r);got!=tc.want{t.Fatalf("diagnostic: got %q want %q",got,tc.want)}
+ }
+}
+func TestRefreshRejectionRetainsDiagnostic(t *testing.T){
+ s:=newSessionManager(filepath.Join(t.TempDir(),"state"),"","SECRET")
+ calls:=0
+ client:=&http.Client{Transport:roundTripFunc(func(r *http.Request)(*http.Response,error){
+  calls++;return response(403,`{"message_code":42,"message":"invalid token SECRET"}`),nil
+ })}
+ for i:=0;i<2;i++{
+  _,e:=s.authorization(context.Background(),client,false)
+  if e==nil||!strings.Contains(e.Error(),"message_code=42")||!strings.Contains(e.Error(),"source=env")||strings.Contains(e.Error(),"SECRET"){t.Fatal("missing or unsafe diagnostic")}
+ }
+ if calls!=1{t.Fatal("repeated rejected request")}
+}

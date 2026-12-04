@@ -72,7 +72,10 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
     if e!=nil{
      err=e
      if !authAlerted{
-      if e:=notify(ctx,client,c,"Не удалось проверить текущую запись. Сбор талонов продолжается, уведомления о более ранних талонах временно приостановлены. Проверь «Мои записи».");e==nil{authAlerted=true}
+      alert:="Не удалось проверить текущую запись. Сбор талонов продолжается; уведомления о более ранних талонах приостановлены."
+      var session *sessionError
+      if errors.As(err,&session)&&session.rejected{alert+="\nСессия отклонена. Проверь авторизацию; подробности в логах."}
+      if e:=notify(ctx,client,c,alert);e==nil{authAlerted=true}
      }
     }else{target=filterEarlier(current,cutoff)}
    }
@@ -123,7 +126,11 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
    if s.LastAt.IsZero()||!validSlotSnapshot(c,s.Last){home("Расписание ещё не загружено.");return}
    if e:=sendSlotButtons(ctx,client,c,actions,s.Last,availableKeys(s.Last,time.Now()),0,"Талоны · "+s.LastAt.In(msk).Format("02.01 15:04"),true);e!=nil{log.Print("slot menu delivery failed")}
   case "/appointments","Мои записи":
-   rs,e:=records();if e!=nil{reply("Не удалось загрузить записи. Попробуй позже.",false);return}
+   rs,e:=records();if e!=nil{
+    var session *sessionError
+    if errors.As(e,&session)&&session.rejected{reply("Сессия отклонена. Проверь авторизацию на портале и логи бота.",false)}else{reply("Не удалось загрузить записи. Попробуй позже.",false)}
+    return
+   }
    if e:=sendRecordButtons(ctx,client,c,actions,rs);e!=nil{log.Print("record menu delivery failed")}
   case "/pause","Пауза":
    candidate:=s;candidate.Paused=true;if change(candidate,"",false){home("")}

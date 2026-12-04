@@ -13,6 +13,7 @@ import (
  "net/http"
  "os"
  "path/filepath"
+ "strconv"
  "strings"
  "sync"
  "time"
@@ -39,6 +40,8 @@ type sessionManager struct {
  refresh, access string
  expires time.Time
  initialized, rejected bool
+ rejection string
+ refreshSource string
  nextAttempt time.Time
  failures int
 }
@@ -53,11 +56,12 @@ func seedHash(seed string)string{
 func (s *sessionManager) initialize()error{
  if s.initialized{return nil}
  s.refresh=s.seed
+ s.refreshSource="env"
  b,err:=os.ReadFile(s.path)
  if err==nil {
   var disk sessionDisk
   if json.Unmarshal(b,&disk)!=nil || disk.SeedHash=="" || disk.Refresh=="" {return errors.New("invalid session state; inspect or remove session file before restarting")}
-  if disk.SeedHash==seedHash(s.seed){s.refresh=disk.Refresh}
+  if disk.SeedHash==seedHash(s.seed){s.refresh=disk.Refresh;s.refreshSource="saved"}
  }else if !os.IsNotExist(err){return errors.New("cannot read session state")}
  s.initialized=true
  return nil
@@ -90,7 +94,7 @@ func (s *sessionManager) authorization(ctx context.Context,client *http.Client,f
   return s.static,nil
  }
  if err:=s.initialize();err!=nil{return "",err}
- if s.rejected{return "",&sessionError{msg:"refresh session rejected; replace token and restart",rejected:true}}
+ if s.rejected{return "",&sessionError{msg:s.rejection,rejected:true}}
  if !force && s.access!="" && time.Until(s.expires)>30*time.Second{return s.access,nil}
  if delay:=time.Until(s.nextAttempt);delay>0{return "",&retryError{wait:delay,msg:"session refresh backing off"}}
  payload,_:=json.Marshal(map[string]string{"refreshToken":s.refresh})
@@ -108,7 +112,9 @@ func (s *sessionManager) authorization(ctx context.Context,client *http.Client,f
  case 400,401,403:
   s.rejected=true
   s.access=""
-  return "",&sessionError{msg:fmt.Sprintf("session refresh HTTP %d; replace token and restart",resp.StatusCode),rejected:true}
+  diagnostic:=refreshDiagnostic(resp)
+  s.rejection=fmt.Sprintf("session refresh HTTP %d; %s; source=%s; refresh suspended",resp.StatusCode,diagnostic,s.refreshSource)
+  return "",&sessionError{msg:s.rejection,rejected:true}
  case 200:
  default:
   var wait time.Duration
@@ -131,10 +137,51 @@ func (s *sessionManager) authorization(ctx context.Context,client *http.Client,f
   s.access=""
   return "",s.transient(err.Error(),0)
  }
+ s.refreshSource="memory"
  s.access=result.Access
  s.expires=started.Add(time.Duration(result.Expires)*time.Minute)
  s.failures=0
  s.nextAttempt=time.Time{}
  log.Printf("session refreshed; access TTL=%dm; refresh rotated=%t",result.Expires,rotated)
  return s.access,nil
+}
+
+
+// Only bounded, non-secret diagnostic metadata is logged. Free-form server
+// messages can contain credentials or personal data, so classify known phrases
+// without emitting the original response.
+func refreshDiagnostic(resp *http.Response) string {
+ raw,err:=io.ReadAll(io.LimitReader(resp.Body,32769))
+ if err!=nil{return "response=unreadable"}
+ if len(raw)>32768{return "response=oversize"}
+ if len(bytes.TrimSpace(raw))==0{return "response=empty"}
+ var obj map[string]json.RawMessage
+ if json.Unmarshal(raw,&obj)!=nil||obj==nil{
+  if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")),"text/html")||bytes.HasPrefix(bytes.TrimSpace(raw),[]byte("<")){return "response=html"}
+  return "response=non-json"
+ }
+ parts:=[]string{"response=json"}
+ for _,key:=range []string{"code","message_code","error_code","status"}{
+  v,ok:=obj[key];if !ok{continue}
+  value:=strings.Trim(string(v),"\"")
+  if n,e:=strconv.ParseInt(value,10,32);e==nil{parts=append(parts,key+"="+strconv.FormatInt(n,10))}
+ }
+ var msg strings.Builder
+ for _,key:=range []string{"message","error","error_description","detail","title","reason","message_code","error_code","code"}{
+  var v string
+  if json.Unmarshal(obj[key],&v)==nil{msg.WriteString(strings.ToLower(v));msg.WriteByte(' ')}
+ }
+ m:=msg.String()
+ // These are server-reported hints, not proof of the underlying cause.
+ hint:=""
+ switch{
+ case strings.Contains(m,"invalid_grant"):hint="invalid_grant"
+ case strings.Contains(m,"expired")||strings.Contains(m,"истек")||strings.Contains(m,"истёк")||strings.Contains(m,"просроч"):hint="expired"
+ case strings.Contains(m,"revoked")||strings.Contains(m,"отозван"):hint="revoked"
+ case strings.Contains(m,"invalid_token")||strings.Contains(m,"invalid token")||strings.Contains(m,"invalid refresh")||strings.Contains(m,"недействительн")||strings.Contains(m,"невалидн"):hint="invalid_token"
+ case strings.Contains(m,"too many requests")||strings.Contains(m,"rate limit")||strings.Contains(m,"слишком много запросов"):hint="rate_limit"
+ case strings.Contains(m,"forbidden")||strings.Contains(m,"access denied")||strings.Contains(m,"доступ запрещен")||strings.Contains(m,"доступ запрещён"):hint="forbidden"
+ }
+ if hint!=""{parts=append(parts,"hint="+hint)}
+ return strings.Join(parts,"; ")
 }

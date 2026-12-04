@@ -68,6 +68,7 @@ func uiError(e error)string{
  case strings.Contains(msg,"active booking already exists"):return "Уже есть запись по этой специальности."
  case strings.Contains(msg,"no longer available"):return "Талон уже недоступен."
  case strings.Contains(msg,"booking lock"):return "Запись заблокирована. Проверь личный кабинет."
+ case strings.Contains(msg,"refresh suspended"):return "Сессия отклонена порталом. Подробности в логах."
  case strings.Contains(msg,"authorization")||strings.Contains(msg,"session"):return "Не удалось проверить авторизацию."
  case strings.Contains(msg,"rate limit")||strings.Contains(msg,"backoff"):return "Портал временно ограничил запросы."
  case strings.Contains(msg,"confirmed")||strings.Contains(msg,"outcome unknown"):return "Результат не удалось проверить."
