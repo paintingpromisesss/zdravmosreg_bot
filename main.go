@@ -281,46 +281,7 @@ func run(ctx context.Context, c config, check bool) error {
 		for _, x := range increases(snapshot{},s) { fmt.Printf("%s: %d\n",x.Key,x.After) }
 		return nil
 	}
-	old, err := readState(c.State)
-	if err != nil { return err }
-	log.Printf("watcher started; interval=%s; authorized policy mode=%t",c.Interval,c.Polis!="")
-	authAlerted := false
-	for {
-		wait := c.Interval
-		current, err := fetch(ctx, client, c)
-		if err == nil {
-			if env("BOOK_MODE","notify") == "auto" {
-				if handled, bookErr := autoBook(ctx, client, c, current); handled {
-					if bookErr != nil { log.Printf("booking stopped: %v", bookErr) }
-					<-ctx.Done(); return nil
-				} else if bookErr != nil {
-					log.Printf("booking skipped: %v",bookErr)
-					var authErr *sessionError
-					if errors.As(bookErr, &authErr) && authErr.rejected && !authAlerted {
-						if e := notify(ctx, client, c, "Сессия ЗдравМосРег отклонена. Автозапись приостановлена; мониторинг талонов продолжается. Обновите токен локально и перезапустите сервис."); e == nil { authAlerted = true } else { log.Print("authorization notification delivery failed") }
-					}
-					var retry *retryError
-					if errors.As(bookErr, &retry) { wait = max(wait, retry.wait) }
-				}
-			}
-			changes := increases(old,current)
-			if len(changes)>0 { err = notify(ctx,client,c,message(c,changes)) }
-			if err == nil {
-				err = saveState(c.State,current)
-				if err == nil { old = current; log.Printf("check OK; increased blocks=%d",len(changes)) }
-			}
-		}
-		if err != nil {
-			log.Printf("check failed: %v",err)
-			var retry *retryError
-			if errors.As(err,&retry) { wait = max(wait,retry.wait) }
-		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done(): timer.Stop(); return nil
-		case <-timer.C:
-		}
-	}
+	return runMenu(ctx, client, c)
 }
 
 func main() {

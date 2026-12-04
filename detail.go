@@ -111,9 +111,12 @@ type bookingResult struct {
 
 type record struct {
  Status string `json:"status"`
+ Date string `json:"date_record"`
+ Time string `json:"time_record"`
  Doctor struct{
   Department json.RawMessage `json:"department"`
   ID string `json:"id"`
+  Name string `json:"displayName"`
  } `json:"doctor"`
 }
 func readRecords(ctx context.Context,client *http.Client,c config)([]record,error){
