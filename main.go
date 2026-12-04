@@ -96,6 +96,7 @@ type wireResponse struct {
 
 type snapshot struct {
 	DoctorID string `json:"doctor_id"`
+	LPU string `json:"lpu,omitempty"`
 	Scope string `json:"scope"`
 	Counts map[string]int `json:"counts"`
 }
@@ -130,7 +131,7 @@ func parseSchedule(r io.Reader, c config, today string) (snapshot, error) {
 	if len(found) != 1 { return snapshot{}, errors.New("ambiguous doctor match; specify LPU_CODE") }
 	d := found[0]
 	if d.ID == "" || d.Schedule == nil { return snapshot{}, errors.New("doctor ID or schedule missing") }
-	s := snapshot{DoctorID:d.ID, Scope:c.scope(), Counts:make(map[string]int)}
+	s := snapshot{DoctorID:d.ID, LPU:d.LPU, Scope:c.scope(), Counts:make(map[string]int)}
 	matched := 0
 	types := map[string]bool{}
 	for _, b := range *d.Schedule {
@@ -195,7 +196,9 @@ func fetch(ctx context.Context, client *http.Client, c config) (snapshot, error)
 		return snapshot{}, fmt.Errorf("portal HTTP %d (check access; no state reset)", resp.StatusCode)
 	}
 	today := time.Now().In(time.FixedZone("MSK", 3*3600)).Format("2006-01-02")
-	return parseSchedule(io.LimitReader(resp.Body, 16<<20), c, today)
+	summary, err := parseSchedule(io.LimitReader(resp.Body, 16<<20), c, today)
+	if err != nil { return snapshot{}, err }
+	return exactSchedule(ctx, client, c, summary)
 }
 
 type change struct { Key string; Before, After int }
@@ -236,14 +239,14 @@ func message(c config, changes []change) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Новые свободные талоны: %s\n%s\n", c.Doctor, c.Kind)
 	for _, x := range changes {
-		line := fmt.Sprintf("%s: %d → %d (+%d)\n", x.Key, x.Before, x.After, x.After-x.Before)
+		line := fmt.Sprintf("%s\n", x.Key)
 		if len([]rune(b.String()+line)) > 3500 {
 			b.WriteString("… и другие изменения\n")
 			break
 		}
 		b.WriteString(line)
 	}
-	fmt.Fprintf(&b, "Указаны интервалы приёма, а не точное время талона.\n%s?departmentId=%s", portalURL, url.QueryEscape(c.Department))
+	fmt.Fprintf(&b, "%s?departmentId=%s", portalURL, url.QueryEscape(c.Department))
 	return b.String()
 }
 
@@ -269,7 +272,7 @@ func run(ctx context.Context, c config, check bool) error {
 		if err != nil { return err }
 		total := 0
 		for _, n := range s.Counts { total += n }
-		fmt.Printf("API OK; matching blocks: %d; available: %d\n",len(s.Counts),total)
+		fmt.Printf("API OK; exact slots: %d; available: %d\n",len(s.Counts),total)
 		for _, x := range increases(snapshot{},s) { fmt.Printf("%s: %d\n",x.Key,x.After) }
 		return nil
 	}
@@ -280,6 +283,12 @@ func run(ctx context.Context, c config, check bool) error {
 		wait := c.Interval
 		current, err := fetch(ctx, client, c)
 		if err == nil {
+			if env("BOOK_MODE","notify") == "auto" {
+				if handled, bookErr := autoBook(ctx, client, c, current); handled {
+					if bookErr != nil { log.Printf("booking stopped: %v", bookErr) }
+					<-ctx.Done(); return nil
+				} else if bookErr != nil { log.Printf("booking skipped: %v",bookErr) }
+			}
 			changes := increases(old,current)
 			if len(changes)>0 { err = notify(ctx,client,c,message(c,changes)) }
 			if err == nil {
@@ -302,10 +311,14 @@ func run(ctx context.Context, c config, check bool) error {
 
 func main() {
 	check := flag.Bool("check",false,"one read-only check, no notifications or state updates")
+	book := flag.String("book","","explicitly book one exact slot: YYYY-MM-DDTHH:MM")
 	flag.Parse()
-	c,err := loadConfig(*check)
+	c,err := loadConfig(*check || *book != "")
 	if err != nil { log.Fatal(err) }
 	ctx,stop := signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
 	defer stop()
+	if *check && *book != "" { log.Fatal("-check and -book are mutually exclusive") }
+	if *book != "" { if err := manualBook(ctx,c,*book); err != nil { log.Fatal(err) }; return }
+	if !*check { if err := validateMode(c); err != nil { log.Fatal(err) } }
 	if err := run(ctx,c,*check); err != nil { log.Fatal(err) }
 }
