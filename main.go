@@ -312,12 +312,14 @@ func run(ctx context.Context, c config, check bool) error {
 func main() {
 	check := flag.Bool("check",false,"one read-only check, no notifications or state updates")
 	book := flag.String("book","","explicitly book one exact slot: YYYY-MM-DDTHH:MM")
+	appointments := flag.Bool("appointments",false,"read-only existing records check")
 	flag.Parse()
-	c,err := loadConfig(*check || *book != "")
+	c,err := loadConfig(*check || *book != "" || *appointments)
 	if err != nil { log.Fatal(err) }
 	ctx,stop := signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
 	defer stop()
-	if *check && *book != "" { log.Fatal("-check and -book are mutually exclusive") }
+	if (*check && *book != "") || (*appointments && (*check || *book != "")) { log.Fatal("choose one of -check, -appointments, -book") }
+	if *appointments { if err := listAppointments(ctx,c); err != nil { log.Fatal(err) }; return }
 	if *book != "" { if err := manualBook(ctx,c,*book); err != nil { log.Fatal(err) }; return }
 	if !*check { if err := validateMode(c); err != nil { log.Fatal(err) } }
 	if err := run(ctx,c,*check); err != nil { log.Fatal(err) }

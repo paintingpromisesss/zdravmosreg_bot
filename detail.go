@@ -44,6 +44,7 @@ func portalRequest(ctx context.Context, c config, method, path string, q url.Val
  if err!=nil { return nil,errors.New("cannot construct portal request") }
  req.Header.Set("Accept","application/json")
  req.Header.Set("Content-Type","application/json")
+ if method==http.MethodPost { req.Header.Set("Origin","https://zdrav.mosreg.ru") }
  req.Header.Set("User-Agent","ZdravMosregWatcher/0.2")
  // Optional own account authorization, only for the existing-records endpoint.
  if account && env("PORTAL_AUTHORIZATION","")!="" { req.Header.Set("Authorization",env("PORTAL_AUTHORIZATION","")) }
@@ -108,28 +109,66 @@ type bookingResult struct {
  MessageCode json.RawMessage `json:"message_code"`
 }
 
+type record struct {
+ Status string `json:"status"`
+ Doctor struct{
+  Department json.RawMessage `json:"department"`
+  ID string `json:"id"`
+ } `json:"doctor"`
+}
+func readRecords(ctx context.Context,client *http.Client,c config)([]record,error){
+ now:=time.Now().In(msk)
+ start:=now.AddDate(0,0,-1)
+ end:=start.AddDate(0,0,30)
+ q:=url.Values{"dateFrom":{start.Format("2006-01-02")},"dateTo":{end.Format("2006-01-02")}}
+ req,err:=portalRequest(ctx,c,http.MethodGet,"/entry",q,nil,true)
+ if err!=nil{return nil,err}
+ resp,err:=portalDo(client,req,c)
+ if err!=nil{return nil,err}
+ defer resp.Body.Close()
+ if resp.StatusCode!=200 {
+  var er struct{ MessageCode json.RawMessage `json:"message_code"` }
+  _=json.NewDecoder(io.LimitReader(resp.Body,1<<20)).Decode(&er)
+  // Only print an integer error code; never print medical/account data.
+  var code int
+  if json.Unmarshal(er.MessageCode,&code)!=nil {
+   var s string
+   if json.Unmarshal(er.MessageCode,&s)==nil { fmt.Sscanf(s,"%d",&code) }
+  }
+  return nil,fmt.Errorf("existing records HTTP %d; message_code=%d; Authorization configured=%t; booking refused",resp.StatusCode,code,env("PORTAL_AUTHORIZATION","")!="")
+ }
+ var records struct{Items *[]record `json:"items"`}
+ if json.NewDecoder(io.LimitReader(resp.Body,4<<20)).Decode(&records)!=nil || records.Items==nil {return nil,errors.New("cannot validate existing bookings")}
+ return *records.Items,nil
+}
 func activeCheck(ctx context.Context,client *http.Client,c config,selected time.Time)error{
  now:=time.Now().In(msk)
- end:=now.AddDate(0,0,60)
- if selected.After(end){end=selected.AddDate(0,0,1)}
- q:=url.Values{"dateFrom":{now.AddDate(0,0,-1).Format("2006-01-02")},"dateTo":{end.Format("2006-01-02")}}
- req,err:=portalRequest(ctx,c,http.MethodGet,"/entry",q,nil,true)
+ if selected.In(msk).Format("2006-01-02")>now.AddDate(0,0,29).Format("2006-01-02"){return errors.New("selected day outside validated records range; booking refused")}
+ records,err:=readRecords(ctx,client,c)
  if err!=nil{return err}
- resp,err:=portalDo(client,req,c)
- if err!=nil{return err}
- defer resp.Body.Close()
- if resp.StatusCode!=200 {return fmt.Errorf("existing records HTTP %d; booking refused",resp.StatusCode)}
- var records struct{Items *[]struct{
-  Status string `json:"status"`
-  Doctor struct{ Department json.RawMessage `json:"department"`; ID string `json:"id"` } `json:"doctor"`
- } `json:"items"`}
- if json.NewDecoder(io.LimitReader(resp.Body,4<<20)).Decode(&records)!=nil || records.Items==nil {return errors.New("cannot validate existing bookings")}
- for _,r:=range *records.Items {
+ return checkRecords(records,c.Department)
+}
+func checkRecords(records []record,department string)error{
+ for _,r:=range records {
+  if strings.TrimSpace(r.Status)==""{return errors.New("booking status missing; booking refused")}
   if normalize(r.Status)!="активный"{continue}
   dep:=strings.Trim(string(r.Doctor.Department),"\"")
   if dep=="" || dep=="null" {return errors.New("active booking has unknown specialty; booking refused")}
-  if dep==c.Department{return errors.New("active booking already exists for this specialty; booking refused")}
+  if dep==department{return errors.New("active booking already exists for this specialty; booking refused")}
  }
+ return nil
+}
+func listAppointments(ctx context.Context,c config)error{
+ records,err:=readRecords(ctx,newClient(),c)
+ if err!=nil{return err}
+ active:=0
+ for _,r:=range records{
+  if normalize(r.Status)=="активный"{active++}
+ }
+ fmt.Printf("Records API OK; records: %d; active: %d\n",len(records),active)
+ if err:=checkRecords(records,c.Department);err!=nil{
+  fmt.Printf("Booking eligibility: %v\n",err)
+ }else{fmt.Println("Booking eligibility: no active booking detected for configured department")}
  return nil
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
  "strings"
+ "encoding/json"
  "testing"
  "time"
 )
@@ -13,4 +14,12 @@ func TestDetailFilters(t *testing.T){
 func TestDetailMissingFlags(t *testing.T){
  raw:=`{"id":"d","schedule":[{"date":"2030-01-02","time":"10:12","docBusyName":"test","access":true}]}`
  if _,e:=parseDetail(strings.NewReader(raw),config{Kind:"test"},"d","","2030-01-02",time.Now());e==nil{t.Fatal("missing busy flag accepted")}
+}
+
+func TestRecordsDepartment(t *testing.T){
+ var records []record
+ if err:=json.Unmarshal([]byte(`[{"status":"Активный","doctor":{"department":"217"}},{"status":"Активный","doctor":{"department":"76"}}]`),&records);err!=nil{t.Fatal(err)}
+ if checkRecords(records,"76")==nil{t.Fatal("active record not detected")}
+ if err:=checkRecords(records[:1],"76");err!=nil{t.Fatal(err)}
+ if checkRecords([]record{{Status:"Активный"}},"76")==nil{t.Fatal("missing department accepted")}
 }
