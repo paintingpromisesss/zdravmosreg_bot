@@ -40,6 +40,9 @@ type inlineAction struct{
 }
 type inlineActions struct{
  items map[string]inlineAction
+ panelID int64
+ targetID int64
+ onPanel func(int64)
 }
 func newInlineActions()*inlineActions{return &inlineActions{items:map[string]inlineAction{}}}
 func (a *inlineActions) prune(now time.Time){
@@ -76,7 +79,7 @@ func sendInline(ctx context.Context,client *http.Client,c config,msg string,rows
 func sendConfirmation(ctx context.Context,client *http.Client,c config,a *inlineActions,x inlineAction,msg,label string)error{
  a.clearConfirmation()
  rows:=[][]inlineButton{{a.button(label,x,2*time.Minute)},{a.button("Не выполнять",inlineAction{kind:"abort"},2*time.Minute)}}
- if e:=sendInline(ctx,client,c,msg,rows);e!=nil{a.clearConfirmation();return e}
+ if e:=a.show(ctx,client,c,msg,rows);e!=nil{a.clearConfirmation();return e}
  return nil
 }
 func validSlotSnapshot(c config,s snapshot)bool{
@@ -93,51 +96,66 @@ func changeKeys(changes []change)[]string{
  return keys
 }
 const slotPageSize=8
-func sendSlotButtons(ctx context.Context,client *http.Client,c config,a *inlineActions,s snapshot,keys []string,page int,msg string)error{
- if !validSlotSnapshot(c,s){return notify(ctx,client,c,msg)}
- // Refilter keys at render time. Store only immutable identity and the selected keys.
+func sendSlotButtons(ctx context.Context,client *http.Client,c config,a *inlineActions,s snapshot,keys []string,page int,msg string,edit bool)error{
+ deliver:=func(text string,rows [][]inlineButton)error{
+  if edit{return a.show(ctx,client,c,text,rows)}
+  return sendInline(ctx,client,c,text,rows)
+ }
+ if !validSlotSnapshot(c,s){return deliver("Нет актуального расписания.",backRows())}
  now:=time.Now()
  filtered:=make([]string,0,len(keys))
  for _,key:=range keys{if t,e:=slotTime(key);e==nil&&t.After(now)&&s.Counts[key]>0{filtered=append(filtered,key)}}
  keys=filtered
- if len(keys)==0{return sendInline(ctx,client,c,msg+"\nСвободных талонов нет.",[][]inlineButton{{a.button("Мои записи",inlineAction{kind:"records"},30*time.Minute)}})}
+ if len(keys)==0{return deliver(msg+"\n\nСвободных талонов нет.",backRows())}
  pages:=(len(keys)+slotPageSize-1)/slotPageSize
  page=max(0,min(page,pages-1))
  start:=page*slotPageSize
  end:=min(start+slotPageSize,len(keys))
  identity:=snapshot{Scope:s.Scope,DoctorID:s.DoctorID,LPU:s.LPU}
- // Pages share the immutable original snapshot; each selection needs only identity.
  var rows [][]inlineButton
+ var row []inlineButton
  for _,key:=range keys[start:end]{
   t,_:=slotTime(key)
-  rows=append(rows,[]inlineButton{a.button("Записаться · "+t.In(msk).Format("02.01 15:04"),inlineAction{kind:"book-select",snap:identity,when:t},30*time.Minute)})
+  row=append(row,a.button(t.In(msk).Format("02.01 · 15:04"),inlineAction{kind:"book-select",snap:identity,when:t},30*time.Minute))
+  if len(row)==2{rows=append(rows,row);row=nil}
  }
+ if len(row)>0{rows=append(rows,row)}
  var nav []inlineButton
- if page>0{nav=append(nav,a.button("‹ Назад",inlineAction{kind:"page",snap:s,keys:keys,page:page-1},30*time.Minute))}
- if page+1<pages{nav=append(nav,a.button("Далее ›",inlineAction{kind:"page",snap:s,keys:keys,page:page+1},30*time.Minute))}
+ if page>0{nav=append(nav,a.button("‹",inlineAction{kind:"page",snap:s,keys:keys,page:page-1},30*time.Minute))}
+ if page+1<pages{nav=append(nav,a.button("›",inlineAction{kind:"page",snap:s,keys:keys,page:page+1},30*time.Minute))}
  if len(nav)>0{rows=append(rows,nav)}
- rows=append(rows,[]inlineButton{a.button("Все талоны",inlineAction{kind:"slots"},30*time.Minute),a.button("Мои записи",inlineAction{kind:"records"},30*time.Minute)})
- // Notification text can be long; leave room for pagination footer.
- if len([]rune(msg))>3500{msg=string([]rune(msg)[:3500])}
- msg+=fmt.Sprintf("\n%s\nТалоны: %d · страница %d/%d · МСК",c.Doctor,len(keys),page+1,pages)
- if env("BOOK_MODE","notify")!="notify"{return notify(ctx,client,c,msg)}
- return sendInline(ctx,client,c,msg,rows)
+ rows=append(rows,[]inlineButton{navButton("Все талоны","slots"),navButton("Мои записи","records")},[]inlineButton{navButton("Меню","home")})
+ msg+=fmt.Sprintf("\n%s\n\n%d свободно · %d/%d · МСК",c.Doctor,len(keys),page+1,pages)
+ if env("BOOK_MODE","notify")!="notify"{
+  // Legacy auto mode is read-only in the Telegram UI.
+  var lines []string
+  for _,key:=range keys[start:end]{lines=append(lines,key)}
+  return deliver(msg+"\n"+strings.Join(lines,"\n"),backRows())
+ }
+ return deliver(msg,rows)
 }
 func sendRecordButtons(ctx context.Context,client *http.Client,c config,a *inlineActions,records []record)error{
- msg:=appointmentsText(records,c)
- if env("BOOK_MODE","notify")!="notify"{return notify(ctx,client,c,msg+"\nДля отмены сначала отключи автозапись.")}
  var rows [][]inlineButton
+ var lines []string
  now:=time.Now()
  sorted:=append([]record(nil),records...)
  sort.SliceStable(sorted,func(i,j int)bool{return sorted[i].Date+sorted[i].Time<sorted[j].Date+sorted[j].Time})
  for _,r:=range sorted{
-  selected,e:=selectCancelable(records,r.ID,now);if e!=nil{continue}
-  name:=strings.TrimSpace(selected.Doctor.Name)
-  if len([]rune(name))>30{name=string([]rune(name)[:29])+"…"}
-  rows=append(rows,[]inlineButton{a.button("Отменить · "+selected.Date[:10]+" "+selected.Time+" · "+name,inlineAction{kind:"cancel-select",record:selected},30*time.Minute)})
-  if len(rows)==25{break}
+  if normalize(r.Status)!="активный"||len(r.Date)<10{continue}
+  name:=r.Doctor.Name
+  if len([]rune(name))>100{name=string([]rune(name)[:100])}
+  if name==""{name="Специальность "+recordDepartment(r)}
+  n:=len(lines)+1
+  lines=append(lines,fmt.Sprintf("%d. %s %s\n%s",n,r.Date[:10],r.Time,name))
+  if selected,e:=selectCancelable(records,r.ID,now);e==nil&&env("BOOK_MODE","notify")=="notify"{
+   rows=append(rows,[]inlineButton{a.button(fmt.Sprintf("Отменить %d · %s",n,r.Time),inlineAction{kind:"cancel-select",record:selected},30*time.Minute)})
+  }
+  if len(lines)==20{break}
  }
- return sendInline(ctx,client,c,msg,rows)
+ msg:="Мои записи · МСК\n\n"
+ if len(lines)==0{msg+="Активных записей нет."}else{msg+=strings.Join(lines,"\n\n")}
+ rows=append(rows,[]inlineButton{navButton("Талоны","slots"),navButton("Меню","home")})
+ return a.show(ctx,client,c,msg,rows)
 }
 // Only a fresh, exact active record can resolve a successful manual attempt.
 func verifyBooked(records []record,c config,s snapshot,when time.Time)error{

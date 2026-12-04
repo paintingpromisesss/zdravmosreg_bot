@@ -228,6 +228,9 @@ func slotTime(key string)(time.Time,error){
 }
 
 func attemptBooking(ctx context.Context,client *http.Client,c config,s snapshot,when time.Time)(bool,error){
+ return attemptBookingWithNotice(ctx,client,c,s,when,true)
+}
+func attemptBookingWithNotice(ctx context.Context,client *http.Client,c config,s snapshot,when time.Time,notice bool)(bool,error){
  if c.Polis==""||s.LPU==""||s.DoctorID==""{return false,errors.New("missing policy or doctor identity")}
  if err:=validateEmail();err!=nil{return false,err}
  if err:=activeCheck(ctx,client,c,when);err!=nil{return false,err}
@@ -268,7 +271,7 @@ func attemptBooking(ctx context.Context,client *http.Client,c config,s snapshot,
   return true,fmt.Errorf("booking not confirmed (HTTP %d); inspect portal; no retry",resp.StatusCode)
  }
  log.Printf("booking confirmed: %s MSK",when.Format(layout))
- if c.Token!=""&&c.Chat!=""{
+ if notice&&c.Token!=""&&c.Chat!=""{
   if err=notify(ctx,client,c,"Запись подтверждена порталом: "+c.Doctor+"\n"+when.Format(layout)+" МСК\nПроверьте запись в личном кабинете.");err!=nil{log.Print("booking confirmed but Telegram delivery failed")}
  }
  return true,nil
@@ -292,7 +295,7 @@ func autoBook(ctx context.Context,client *http.Client,c config,s snapshot)(bool,
 // outcomes and old markers blocked; never rearm automatic booking here.
 func manualAttemptBooking(ctx context.Context,client *http.Client,c config,s snapshot,when time.Time)error{
  if !validSlotSnapshot(c,s)||!when.After(time.Now()){return errors.New("selected slot or doctor identity is invalid")}
- handled,e:=attemptBooking(ctx,client,c,s,when)
+ handled,e:=attemptBookingWithNotice(ctx,client,c,s,when,false)
  if e!=nil{return e}
  if !handled{return errors.New("booking was not attempted")}
  if env("BOOK_MODE","notify")!="notify"{return nil}
@@ -314,7 +317,11 @@ func manualBook(ctx context.Context,c config,value string)error{
  if err!=nil{return err}
  for k:=range s.Counts{
   t,e:=slotTime(k)
-  if e==nil&&t.Equal(when){return manualAttemptBooking(ctx,client,c,s,when)}
+  if e==nil&&t.Equal(when){
+   if err:=manualAttemptBooking(ctx,client,c,s,when);err!=nil{return err}
+   if c.Token!=""&&c.Chat!=""{_ = notify(ctx,client,c,"Запись подтверждена: "+c.Doctor+"\n"+when.Format(layout)+" МСК")}
+   return nil
+  }
  }
  return errors.New("requested exact slot not available")
 }
