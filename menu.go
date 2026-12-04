@@ -3,8 +3,6 @@ package main
 import (
  "bytes"
  "context"
- "crypto/rand"
- "encoding/hex"
  "encoding/json"
  "errors"
  "fmt"
@@ -115,6 +113,7 @@ type tgUpdate struct{
   Chat struct{ID int64 `json:"id"`; Type string `json:"type"`} `json:"chat"`
   From struct{ID int64 `json:"id"`; Bot bool `json:"is_bot"`} `json:"from"`
  } `json:"message"`
+ Callback *tgCallback `json:"callback_query"`
 }
 func allowedUpdate(u tgUpdate,owner int64,now time.Time)bool{
  m:=u.Message
@@ -180,10 +179,7 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
  var blockedUntil,lastFetch,lastRecords time.Time
  var cachedRecords []record
  var recordsErr error
- var cancelChoices map[string]record
- var pendingCancel record
- var cancelConfirm string
- var cancelDeadline time.Time
+ actions:=newInlineActions()
  lastErr:="нет"
  authAlerted:=false
  autoStopped:=false
@@ -225,7 +221,7 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
    }
    if err==nil{
     changes:=increases(notified,target)
-    if len(changes)>0{err=notify(ctx,client,c,message(c,changes))}
+    if len(changes)>0{err=sendSlotButtons(ctx,client,c,actions,current,changeKeys(changes),0,message(c,changes))}
     if err==nil{err=saveState(c.State,target);if err==nil{notified=target;log.Printf("check OK; increased blocks=%d",len(changes))}}
    }
    // Explicitly configured auto only; a manual refresh button never books.
@@ -261,53 +257,17 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
  }
  handle:=func(text string){
   text=strings.TrimSpace(text)
-  if text==cancelConfirm && cancelConfirm!="" {
-   selected:=pendingCancel;cancelConfirm="";cancelChoices=nil;pendingCancel=record{}
-   if time.Now().After(cancelDeadline)||time.Now().Before(blockedUntil){reply("Подтверждение истекло или портал просит подождать. Запись не отменена.",false);return}
-   e:=cancelAppointment(ctx,client,c,selected)
-   lastRecords=time.Time{};cachedRecords=nil;recordsErr=nil
-   if e!=nil{var re *retryError;if errors.As(e,&re){blockedUntil=time.Now().Add(re.wait);if blockedUntil.After(next){next=blockedUntil}};reply("Отмена не подтверждена. Проверь личный кабинет; повторного запроса автоматически не будет.",false);log.Printf("cancellation: %v",e)}else{reply("Запись отменена и проверена через API:\n"+recordLabel(selected),false)}
-   return
-  }
-  if selected,ok:=cancelChoices[text];ok {
-   cancelChoices=nil;cancelConfirm="";pendingCancel=record{}
-   if time.Now().After(cancelDeadline){reply("Выбор устарел. Открой «Мои записи» снова.",false);return}
-   var nonce [8]byte;if _,e:=rand.Read(nonce[:]);e!=nil{reply("Не удалось создать подтверждение.",false);return}
-   pendingCancel=selected;cancelConfirm="Подтвердить отмену "+hex.EncodeToString(nonce[:]);cancelDeadline=time.Now().Add(2*time.Minute)
-   if e:=tgCall(ctx,client,c,"sendMessage",map[string]any{"chat_id":c.Chat,"text":"Отменить именно эту запись?\n"+recordLabel(selected),"reply_markup":map[string]any{"keyboard":[][]string{{cancelConfirm},{"Не отменять"}},"resize_keyboard":true}},nil);e!=nil{cancelConfirm="";pendingCancel=record{}}
-   return
-  }
-  // Every unrelated command abandons a pending cancellation.
-  cancelChoices=nil;cancelConfirm="";pendingCancel=record{}
+  actions.clearConfirmation()
   switch text{
   case "/start","/menu","Меню":reply("Управление мониторингом. Выбери действие.",false)
   case "/status","Статус":reply(statusText(s,c,next,lastErr),false)
   case "/check","Проверить сейчас":check(true)
   case "/slots","Свободные талоны":
-   if s.LastAt.IsZero(){reply("Снимка пока нет. Нажми «Проверить сейчас».",false);return}
-   reply("Снимок от "+s.LastAt.In(msk).Format("02.01 15:04 МСК")+"\n"+formatSlots(s.Last,time.Now())+"\n"+portalURL+"?departmentId="+url.QueryEscape(c.Department),false)
+   if s.LastAt.IsZero()||!validSlotSnapshot(c,s.Last){reply("Актуального снимка пока нет. Нажми «Проверить сейчас».",false);return}
+   if e:=sendSlotButtons(ctx,client,c,actions,s.Last,availableKeys(s.Last,time.Now()),0,"Снимок от "+s.LastAt.In(msk).Format("02.01 15:04 МСК"));e!=nil{log.Print("slot menu delivery failed")}
   case "/appointments","Мои записи":
    rs,e:=records();if e!=nil{reply("Не удалось получить записи. Проверь авторизацию или повтори позже.",false);return}
-   if env("BOOK_MODE","notify")!="notify"{reply(appointmentsText(rs,c)+"\nДля отмены сначала отключи автозапись.",false);return}
-   var nonce [8]byte
-   if _,e:=rand.Read(nonce[:]);e!=nil{reply(appointmentsText(rs,c),false);return}
-   choices:=map[string]record{}
-   keys:=[][]string{}
-   for _,r:=range rs{
-    if len(keys)>=15{break}
-    selected,e:=selectCancelable(rs,r.ID,time.Now());if e!=nil{continue}
-    label:=fmt.Sprintf("Отмена %d · %s",len(keys)+1,hex.EncodeToString(nonce[:]))
-    choices[label]=selected
-    keys=append(keys,[]string{label})
-   }
-   if len(keys)==0{reply(appointmentsText(rs,c),false);return}
-   var b strings.Builder
-   b.WriteString("Активные записи. Для отмены выбери номер; потребуется подтверждение.\n")
-   for _,row:=range keys{fmt.Fprintf(&b,"%s — %s\n",strings.Split(row[0]," · ")[0],recordLabel(choices[row[0]]))}
-   keys=append(keys,[]string{"Меню"})
-   cancelChoices=choices;cancelDeadline=time.Now().Add(2*time.Minute)
-   if e:=tgCall(ctx,client,c,"sendMessage",map[string]any{"chat_id":c.Chat,"text":b.String(),"reply_markup":map[string]any{"keyboard":keys,"resize_keyboard":true}},nil);e!=nil{cancelChoices=nil}
-  case "Не отменять":reply("Отмена не выполнена.",false)
+   if e:=sendRecordButtons(ctx,client,c,actions,rs);e!=nil{log.Print("record menu delivery failed")}
   case "/pause","Пауза":
    candidate:=s;candidate.Paused=true;change(candidate,"Мониторинг на паузе. Ручная проверка доступна.",false)
   case "/resume","Возобновить":
@@ -328,6 +288,62 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
   default:reply("Используй кнопки или /menu.",false)
   }
  }
+ handleCallback:=func(q *tgCallback){
+  // Acknowledge before portal I/O; callbacks are authorized separately from messages.
+  _=tgCall(ctx,client,c,"answerCallbackQuery",map[string]any{"callback_query_id":q.ID},nil)
+  act,ok:=actions.take(q.Data,time.Now())
+  if !ok{reply("Кнопка устарела. Открой актуальное меню.",false);return}
+  switch act.kind{
+  case "page":
+   actions.clearConfirmation()
+   if e:=sendSlotButtons(ctx,client,c,actions,act.snap,act.keys,act.page,"Свободные талоны");e!=nil{log.Print("slot page delivery failed")}
+  case "records":
+   handle("Мои записи")
+  case "slots":
+   handle("Свободные талоны")
+  case "cancel-select","book-select":
+   actions.clearConfirmation()
+   if env("BOOK_MODE","notify")!="notify"{reply("Ручные действия доступны в BOOK_MODE=notify.",false);return}
+   if time.Now().Before(blockedUntil){reply("Портал временно ограничил запросы. Повтори позже.",false);return}
+   if act.kind=="book-select"{
+    if !validSlotSnapshot(c,act.snap)||!act.when.After(time.Now()){reply("Талон устарел. Открой свободные талоны снова.",false);return}
+    rs,e:=records()
+    if e!=nil{reply("Не удалось проверить активные записи. Бронирование недоступно.",false);return}
+    if e:=checkRecords(rs,c.Department);e!=nil{
+     if e:=sendInline(ctx,client,c,"Уже есть активная запись по этой специальности или её статус не удалось проверить. Портал не допускает двойную запись. Старую запись бот не отменяет автоматически.",[][]inlineButton{{actions.button("Мои записи",inlineAction{kind:"records"},30*time.Minute)},{actions.button("Свободные талоны",inlineAction{kind:"slots"},30*time.Minute)}});e!=nil{log.Print("booking conflict menu delivery failed")}
+     return
+    }
+    act.kind="book-confirm"
+    if e:=sendConfirmation(ctx,client,c,actions,act,"Записаться к врачу?\n"+c.Doctor+"\n"+act.when.In(msk).Format("02.01.2006 15:04")+" МСК","Подтвердить запись");e!=nil{log.Print("booking confirmation delivery failed")}
+   }else{
+    act.kind="cancel-confirm"
+    if e:=sendConfirmation(ctx,client,c,actions,act,"Отменить именно эту запись?\n"+recordLabel(act.record),"Подтвердить отмену");e!=nil{log.Print("cancel confirmation delivery failed")}
+   }
+  case "abort":
+   actions.clearConfirmation()
+   reply("Действие отменено. Записи не изменены.",false)
+  case "cancel-confirm","book-confirm":
+   actions.clearConfirmation()
+   // Remove the used confirmation keyboard if possible; server-side action is already consumed.
+   _=tgCall(ctx,client,c,"editMessageReplyMarkup",map[string]any{"chat_id":c.Chat,"message_id":q.Message.ID,"reply_markup":map[string]any{"inline_keyboard":[][]inlineButton{}}},nil)
+   if time.Now().Before(blockedUntil)||env("BOOK_MODE","notify")!="notify"{reply("Действие недоступно. Записи не изменены.",false);return}
+   var e error
+   if act.kind=="cancel-confirm"{
+    e=cancelAppointment(ctx,client,c,act.record)
+   }else{
+    if !validSlotSnapshot(c,act.snap)||!act.when.After(time.Now()){reply("Талон устарел. Запись не выполнена.",false);return}
+    e=manualAttemptBooking(ctx,client,c,act.snap,act.when)
+   }
+   lastRecords=time.Time{};cachedRecords=nil;recordsErr=nil
+   if e!=nil{
+    var re *retryError
+    if errors.As(e,&re){blockedUntil=time.Now().Add(re.wait);if blockedUntil.After(next){next=blockedUntil}}
+    log.Printf("manual appointment action: %v",e)
+    reply("Действие не завершено: "+e.Error()+"\nПроверь «Мои записи». Повторных запросов изменения автоматически не будет.",false)
+   }else if act.kind=="cancel-confirm"{reply("Запись отменена и проверена через API:\n"+recordLabel(act.record),false)
+   }else{reply("Запись подтверждена и найдена в личном кабинете:\n"+c.Doctor+"\n"+act.when.In(msk).Format("02.01.2006 15:04")+" МСК",false)}
+  }
+ }
  // Keep the existing watcher operational even when Telegram is temporarily down.
  reply("Мониторинг запущен. /menu — управление.",false)
  for ctx.Err()==nil{
@@ -335,7 +351,7 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
   timeout:=10
   if !s.Paused{if n:=int(time.Until(next).Seconds());n<timeout{timeout=max(0,n)}}
   var updates []tgUpdate
-  e:=tgCall(ctx,client,c,"getUpdates",map[string]any{"offset":offset,"timeout":timeout,"allowed_updates":[]string{"message"}},&updates)
+  e:=tgCall(ctx,client,c,"getUpdates",map[string]any{"offset":offset,"timeout":timeout,"allowed_updates":[]string{"message","callback_query"}},&updates)
   if e!=nil{
    if ctx.Err()!=nil{break}
    log.Print("Telegram polling failed")
@@ -345,7 +361,7 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
   for _,u:=range updates{
    if u.ID<offset{continue}
    offset=u.ID+1
-   if allowedUpdate(u,owner,time.Now()){handle(u.Message.Text)}
+   if allowedUpdate(u,owner,time.Now()){handle(u.Message.Text)}else if allowedCallback(u.Callback,owner){handleCallback(u.Callback)}
   }
   if len(updates)==0&&timeout==0{select{case <-ctx.Done():case <-time.After(time.Second):}}
  }

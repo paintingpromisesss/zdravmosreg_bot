@@ -288,6 +288,24 @@ func autoBook(ctx context.Context,client *http.Client,c config,s snapshot)(bool,
  return false,nil
 }
 
+// Explicit booking may be used again after a confirmed outcome. Keep ambiguous
+// outcomes and old markers blocked; never rearm automatic booking here.
+func manualAttemptBooking(ctx context.Context,client *http.Client,c config,s snapshot,when time.Time)error{
+ if !validSlotSnapshot(c,s)||!when.After(time.Now()){return errors.New("selected slot or doctor identity is invalid")}
+ handled,e:=attemptBooking(ctx,client,c,s,when)
+ if e!=nil{return e}
+ if !handled{return errors.New("booking was not attempted")}
+ if env("BOOK_MODE","notify")!="notify"{return nil}
+ records,e:=readRecords(ctx,client,c)
+ if e!=nil{return fmt.Errorf("portal confirmed booking, but verification failed; booking lock retained: %w",e)}
+ if e=verifyBooked(records,c,s,when);e!=nil{return fmt.Errorf("%w; booking lock retained",e)}
+ marker:=c.State+".booking-lock"
+ b,e:=os.ReadFile(marker)
+ if e!=nil||string(b)!="booking attempt: "+when.Format(layout)+"\n"{return errors.New("booking confirmed, but lock differs; inspect state")}
+ if e=os.Remove(marker);e!=nil{return errors.New("booking confirmed, but lock could not be removed")}
+ return nil
+}
+
 func manualBook(ctx context.Context,c config,value string)error{
  when,err:=time.ParseInLocation(layout,value,msk)
  if err!=nil||!when.After(time.Now()){return errors.New("specify a future slot YYYY-MM-DDTHH:MM (MSK)")}
@@ -296,7 +314,7 @@ func manualBook(ctx context.Context,c config,value string)error{
  if err!=nil{return err}
  for k:=range s.Counts{
   t,e:=slotTime(k)
-  if e==nil&&t.Equal(when){_,err=attemptBooking(ctx,client,c,s,when);return err}
+  if e==nil&&t.Equal(when){return manualAttemptBooking(ctx,client,c,s,when)}
  }
  return errors.New("requested exact slot not available")
 }
