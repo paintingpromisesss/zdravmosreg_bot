@@ -60,3 +60,10 @@ func TestNavAllowlist(t *testing.T){
  if cmd,ok:=navCommand("nav:home");!ok||cmd!="Меню"{t.Fatal("home unavailable")}
  for _,id:=range []string{"nav:book-confirm","nav:cancel-confirm","nav:unknown"}{if _,ok:=navCommand(id);ok{t.Fatal("mutation or unknown action in nav")}}
 }
+
+func TestHomeHasNoCollapse(t *testing.T){
+ for _,paused:=range []bool{false,true}{
+  for _,row:=range homeRows(paused){for _,button:=range row{if button.Data=="nav:collapse"{t.Fatal("obsolete collapse button")}}}
+ }
+ if _,ok:=navCommand("nav:collapse");ok{t.Fatal("obsolete collapse callback")}
+}

@@ -15,7 +15,7 @@ func navCommand(data string)(string,bool){
   "nav:home":"Меню","nav:check":"Проверить сейчас","nav:slots":"Свободные талоны",
   "nav:pause":"Пауза","nav:resume":"Возобновить","nav:stats":"Статистика","nav:settings":"Настройки",
   "nav:all":"Все даты","nav:before":"До даты","nav:range":"Период","nav:types":"Тип приёма","nav:5":"5 мин","nav:10":"10 мин",
-  "nav:15":"15 мин","nav:30":"30 мин","nav:collapse":"Свернуть",
+  "nav:15":"15 мин","nav:30":"30 мин",
  }
  cmd,ok:=commands[data];return cmd,ok
 }
@@ -24,7 +24,7 @@ func backRows()[][]inlineButton{
 }
 func homeRows(paused bool)[][]inlineButton{
  pause:=navButton("Пауза","pause");if paused{pause=navButton("Возобновить","resume")}
- return [][]inlineButton{{navButton("Талоны","slots"),navButton("Проверить","check")},{pause,navButton("Статистика","stats")},{navButton("Настройки","settings"),navButton("Свернуть","collapse")}}
+ return [][]inlineButton{{navButton("Талоны","slots"),navButton("Проверить","check")},{pause,navButton("Статистика","stats")},{navButton("Настройки","settings")}}
 }
 func selected(label string,on bool)string{if on{return "✓ "+label};return label}
 func settingsRows(s menuState,c config)[][]inlineButton{

@@ -129,7 +129,6 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
    n,_:=strconv.Atoi(strings.Fields(text)[0])
    candidate:=s;candidate.IntervalMinutes=n
    if persist(candidate){next=time.Now().Add(s.interval(c));if blockedUntil.After(next){next=blockedUntil};settings("")}
-  case "Свернуть":show("Меню свёрнуто",[][]inlineButton{{navButton("Открыть меню","home")}})
   default:home("")
   }
  }
