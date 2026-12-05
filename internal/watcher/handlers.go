@@ -18,6 +18,7 @@ type handler struct{
  owner int64
  input inputState
  current string
+ respawn bool
  typeChoices map[string]string
 }
 func (h *handler) allowed(c tele.Context)bool{
@@ -33,16 +34,27 @@ func (h *handler) register(b *tele.Bot){
   h.mu.Lock();defer h.mu.Unlock()
   return fn(c)
  }}
- b.Handle("/start",wrap(h.handleMenu));b.Handle("/menu",wrap(h.handleMenu));b.Handle("/status",wrap(h.handleMenu))
- b.Handle("/slots",wrap(func(c tele.Context)error{h.input.clear();return h.showSlots(0)}))
- b.Handle("/settings",wrap(func(c tele.Context)error{h.input.clear();return h.showSettings("")}))
- b.Handle("/check",wrap(func(c tele.Context)error{h.input.clear();return h.handleCheck()}))
- b.Handle("/stats",wrap(func(c tele.Context)error{h.input.clear();return h.showStats()}))
+ command:=func(fn func(tele.Context)error)tele.HandlerFunc{return wrap(func(c tele.Context)error{
+  h.input.clear()
+  h.respawn=true
+  defer func(){h.respawn=false}()
+  if e:=fn(c);e!=nil{return e}
+  // Only remove the owner's command after its replacement screen exists.
+  if e:=c.Bot().Delete(c.Message());e!=nil{logUI(e)}
+  return nil
+ })}
+ b.Handle("/start",command(h.handleMenu));b.Handle("/menu",command(h.handleMenu));b.Handle("/status",command(h.handleMenu))
+ b.Handle("/slots",command(func(c tele.Context)error{return h.showSlots(0)}))
+ b.Handle("/settings",command(func(c tele.Context)error{return h.showSettings("")}))
+ b.Handle("/check",command(func(c tele.Context)error{return h.handleCheck()}))
+ b.Handle("/stats",command(func(c tele.Context)error{return h.showStats()}))
  b.Handle(tele.OnCallback,wrap(h.handleCallback))
  b.Handle(tele.OnText,wrap(h.handleText))
 }
 func (h *handler) render(name,text string,k *tele.ReplyMarkup)error{
- if e:=h.ui.render(text,k);e!=nil{return e}
+ var e error
+ if h.respawn{e=h.ui.respawn(text,k)}else{e=h.ui.render(text,k)}
+ if e!=nil{return e}
  h.current=name
  return nil
 }
@@ -121,7 +133,12 @@ func (h *handler) handleCallback(c tele.Context)error{
  q:=c.Callback();data:=q.Data
  _ = c.Respond()
  h.input.clear()
- // Old notification buttons may open the panel but cannot replace the alert.
+ // Legacy notification buttons may open a fresh panel, never edit the alert.
+ if int64(q.Message.ID)!=h.monitor.view().State.PanelID{
+  if data!=cbSlots&&data!=cbHome{return nil}
+  h.respawn=true
+  defer func(){h.respawn=false}()
+ }
  if strings.HasPrefix(data,"page:"){
   n,e:=strconv.Atoi(strings.TrimPrefix(data,"page:"));if e!=nil||n<0{return h.showSlots(0)}
   return h.showSlots(n)
