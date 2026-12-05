@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// All mutable watcher state is owned by the single event loop.
+// Mutable state is accessed through monitor.mu; snapshots are immutable after publication.
 type menuState struct {
  PanelID int64 `json:"panel_id,omitempty"`
  Paused bool `json:"paused"`

@@ -1,66 +1,49 @@
 package watcher
 
 import (
- "context"
  "errors"
- "net/http"
+ "log"
  "strings"
  "time"
+ tele "gopkg.in/telebot.v3"
 )
 
-var errScreenMissing=errors.New("Telegram screen no longer editable")
-func navButton(label,id string)inlineButton{return inlineButton{Text:label,Data:"nav:"+id}}
-func navCommand(data string)(string,bool){
- commands:=map[string]string{
-  "nav:home":"Меню","nav:check":"Проверить сейчас","nav:slots":"Свободные талоны",
-  "nav:pause":"Пауза","nav:resume":"Возобновить","nav:stats":"Статистика","nav:settings":"Настройки",
-  "nav:all":"Все даты","nav:before":"До даты","nav:range":"Период","nav:types":"Тип приёма","nav:5":"5 мин","nav:10":"10 мин",
-  "nav:15":"15 мин","nav:30":"30 мин",
- }
- cmd,ok:=commands[data];return cmd,ok
+// Only the persisted panel is edited. Notifications are never a render target.
+type screen struct{
+ bot *tele.Bot
+ chat *tele.Chat
+ monitor *monitor
 }
-func backRows()[][]inlineButton{
- return [][]inlineButton{{navButton("Талоны","slots"),navButton("Меню","home")}}
-}
-func homeRows(paused bool)[][]inlineButton{
- pause:=navButton("Пауза","pause");if paused{pause=navButton("Возобновить","resume")}
- return [][]inlineButton{{navButton("Талоны","slots"),navButton("Проверить","check")},{pause,navButton("Статистика","stats")},{navButton("Настройки","settings")}}
-}
-func selected(label string,on bool)string{if on{return "✓ "+label};return label}
-func settingsRows(s menuState,c config)[][]inlineButton{
- n:=s.interval(c)/time.Minute
- return [][]inlineButton{
-  {navButton("Тип приёма","types")},
-  {navButton(selected("Все даты",s.Filter.Mode==""),"all")},
-  {navButton(selected("До даты",s.Filter.Mode=="before"),"before"),navButton(selected("Период",s.Filter.Mode=="range"),"range")},
-  {navButton(selected("5 мин",n==5),"5"),navButton(selected("10 мин",n==10),"10")},
-  {navButton(selected("15 мин",n==15),"15"),navButton(selected("30 мин",n==30),"30")},
-  {navButton("Меню","home")},
- }
-}
-func (a *inlineActions) show(ctx context.Context,client *http.Client,c config,msg string,rows [][]inlineButton)error{
- if rows==nil{rows=[][]inlineButton{}}
- id:=a.targetID
- if id==0{id=a.panelID}
- edit:=func(id int64)error{
-  return tgCall(ctx,client,c,"editMessageText",map[string]any{"chat_id":c.Chat,"message_id":id,"text":msg,"reply_markup":map[string]any{"inline_keyboard":rows},"link_preview_options":map[string]any{"is_disabled":true}},nil)
- }
+func (s *screen) render(text string,markup *tele.ReplyMarkup)error{
+ id:=s.monitor.view().State.PanelID
  if id>0{
-  e:=edit(id)
-  if e==nil{return nil}
-  // A failed callback edit must not create another message or permit a mutation.
-  if a.targetID!=0||!errors.Is(e,errScreenMissing){return e}
+  _,e:=s.bot.Edit(&tele.Message{ID:int(id),Chat:s.chat},text,markup,tele.NoPreview)
+  if e==nil||strings.Contains(e.Error(),"message is not modified"){return nil}
+  msg:=e.Error()
+  if !strings.Contains(msg,"message to edit not found")&&!strings.Contains(msg,"message can't be edited")&&!strings.Contains(msg,"message cannot be edited"){return errors.New("Telegram panel edit failed")}
+ }else{
+  // Legacy reply-keyboard migration. Remove the transient service message.
+  if m,e:=s.bot.Send(s.chat,"Меню",tele.RemoveKeyboard,tele.Silent);e==nil{_ = s.bot.Delete(m)}
  }
- // Telegram only supports editing messages without markup or with inline markup.
- // Remove a legacy reply keyboard once, then create an editable inline panel.
- var migration,sent struct{ID int64 `json:"message_id"`}
- if a.panelID==0{
-  if e:=tgCall(ctx,client,c,"sendMessage",map[string]any{"chat_id":c.Chat,"text":"Меню теперь в сообщении ниже.","reply_markup":map[string]any{"remove_keyboard":true}},&migration);e!=nil{return e}
+ m,e:=s.bot.Send(s.chat,text,markup,tele.NoPreview)
+ if e!=nil||m==nil{return errors.New("Telegram panel send failed")}
+ if e=s.monitor.update(func(state *menuState)error{state.PanelID=int64(m.ID);return nil});e!=nil{
+  _ = s.bot.Delete(m)
+  return errors.New("cannot persist Telegram panel ID")
  }
- if e:=tgCall(ctx,client,c,"sendMessage",map[string]any{"chat_id":c.Chat,"text":msg,"reply_markup":map[string]any{"inline_keyboard":rows},"link_preview_options":map[string]any{"is_disabled":true}},&sent);e!=nil{return e}
- if sent.ID<=0{return errors.New("invalid panel message ID")}
- a.panelID=sent.ID
- if a.onPanel!=nil{a.onPanel(sent.ID)}
+ return nil
+}
+func (s *screen) notify(c config,snap snapshot,changes []change)error{
+ if !validSlotSnapshot(c,snap){return errors.New("invalid notification snapshot")}
+ var keys []string
+ available:=make(map[string]bool)
+ for _,key:=range availableKeys(snap,time.Now()){available[key]=true}
+ for _,key:=range changeKeys(changes){if available[key]{keys=append(keys,key)}}
+ if len(keys)==0{return nil}
+ limit:=min(len(keys),50)
+ text:="Новые талоны\n"+c.Doctor+"\n"+c.Kind+"\n\n"+slotLines(keys[:limit])+"\n\nМСК"
+ if limit<len(keys){text+=" · остальные в меню «Талоны»"}
+ if _,e:=s.bot.Send(s.chat,text,keyboard(row(portalButton(c)),row(btn("Талоны",cbSlots))),tele.NoPreview);e!=nil{return errors.New("Telegram notification delivery failed")}
  return nil
 }
 func uiError(e error)string{
@@ -72,3 +55,4 @@ func uiError(e error)string{
  default:return "Не удалось выполнить запрос. Подробности в логах."
  }
 }
+func logUI(e error){if e!=nil{log.Print("Telegram interface operation failed")}}

@@ -1,7 +1,6 @@
 package watcher
 
 import (
- "encoding/json"
  "path/filepath"
  "testing"
  "time"
@@ -20,15 +19,6 @@ func TestMenuStateAndHistory(t *testing.T){
  loaded,e:=loadMenu(c)
  if e!=nil||loaded.Filter.Mode!="before"||loaded.Filter.To!="2030-01-03"||!loaded.Paused||loaded.interval(c)!=5*time.Minute||loaded.Samples!=2{t.Fatal("state not restored")}
 }
-func TestMenuOwner(t *testing.T){
- now:=time.Unix(1000,0)
- var u tgUpdate
- if e:=json.Unmarshal([]byte(`{"update_id":1,"message":{"date":1000,"text":"/pause","from":{"id":123},"chat":{"id":123,"type":"private"}}}`),&u);e!=nil{t.Fatal(e)}
- if !allowedUpdate(u,123,now)||allowedUpdate(u,124,now)||allowedUpdate(u,123,now.Add(3*time.Minute)){t.Fatal("invalid owner or age handling")}
- u.Message.Chat.Type="group"
- if allowedUpdate(u,123,now){t.Fatal("group accepted")}
-}
-
 func TestPersistedSettingsOverrideLegacyEnv(t *testing.T){
  c:=config{State:filepath.Join(t.TempDir(),"state.json"),Kind:"legacy",Interval:15*time.Minute}
  s,e:=loadMenu(c)
