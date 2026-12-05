@@ -6,6 +6,12 @@ import (
  "time"
 )
 func statusText(s menuState,c config,next time.Time,lastErr string)string{
+ if !c.ready(){
+  specialty:=c.DepartmentName;if specialty==""{specialty="Не выбрана"}
+  doctor:=c.Doctor;if doctor==""{doctor="Не выбран"}
+  kind:=c.Kind;if kind==""{kind="Не выбран"}
+  return fmt.Sprintf("Настройка мониторинга\n\nСпециальность: %s\nВрач: %s\nТип приёма: %s\n\nВыбери недостающие параметры в настройках.",specialty,doctor,kind)
+ }
  state:="Мониторинг включён";if s.Paused{state="Мониторинг на паузе"}
  last:="Нет данных";if !s.LastAt.IsZero(){last=s.LastAt.In(msk).Format("02.01 15:04")}
  nextText:="—";if !s.Paused{nextText=next.In(msk).Format("02.01 15:04")}

@@ -20,6 +20,14 @@ type handler struct{
  current string
  respawn bool
  typeChoices map[string]string
+ departments []department
+ departmentsAt time.Time
+ doctors []catalogDoctor
+ doctorsAt time.Time
+ doctorsDepartment string
+ doctorQuery string
+ departmentChoices map[string]department
+ doctorChoices map[string]catalogDoctor
 }
 func (h *handler) allowed(c tele.Context)bool{
  sender,chat:=c.Sender(),c.Chat()
@@ -64,6 +72,7 @@ func (h *handler) showHome(note string)error{
  text:=statusText(v.State,v.Config,v.Next,v.LastErr)
  if v.Busy{text+="\nПроверка выполняется…"}
  if note!=""{text=note+"\n\n"+text}
+ if !v.Config.ready(){return h.render("home",text,keyboard(row(btn("Настройки",cbSettings)),row(btn("Специальность",cbDepartments)),row(btn("Врач",cbDoctors)),row(btn("Тип приёма",cbTypes))))}
  return h.render("home",text,homeKeyboard(v.State.Paused))
 }
 func (h *handler) handleCheck()error{return h.showHome(h.monitor.requestCheck())}
@@ -73,6 +82,7 @@ func (h *handler) checkFinished(){
 }
 func (h *handler) showSlots(page int)error{
  v:=h.monitor.view()
+ if !v.Config.ready(){return h.showSettings("Сначала настрой мониторинг.")}
  text,page,pages:=slotPage(v.Config,v.State.Last,page)
  if validSlotSnapshot(v.Config,v.State.Last)&&!v.State.LastAt.IsZero(){text+="\nОбновлено: "+v.State.LastAt.In(msk).Format("02.01 15:04")}
  return h.render("slots",text,slotsKeyboard(v.Config,page,pages))
@@ -80,7 +90,7 @@ func (h *handler) showSlots(page int)error{
 func (h *handler) showStats()error{return h.render("stats",statsText(h.monitor.view().State),backKeyboard(cbHome))}
 func (h *handler) showSettings(note string)error{
  v:=h.monitor.view()
- text:="Настройки\n\nТип приёма: "+v.Config.Kind+"\nИнтервал: "+v.Config.Interval.String()+"\nФильтр: "+v.State.Filter.label()
+ text:="Настройки\n\nСпециальность: "+orUnset(v.Config.DepartmentName)+"\nВрач: "+orUnset(v.Config.Doctor)+"\nТип приёма: "+orUnset(v.Config.Kind)+"\nИнтервал: "+v.Config.Interval.String()+"\nФильтр: "+v.State.Filter.label()
  if note!=""{text+="\n\n"+note}
  return h.render("settings",text,settingsKeyboard())
 }
@@ -96,16 +106,17 @@ func (h *handler) showFilters(note string)error{
 }
 func (h *handler) showTypes(note string)error{
  v:=h.monitor.view()
- types:=typesForDoctor(v.Config,v.State.Last)
- text:="Тип приёма\n\nТекущий: "+v.Config.Kind
- if len(types)==0{text+="\n\nСписок пока недоступен. Обнови расписание."}
+ if !v.Config.doctorReady(){return h.showSettings("Сначала выбери врача.")}
+ types:=v.State.appointmentTypes(v.Config)
+ text:="Тип приёма\n\nТекущий: "+orUnset(v.Config.Kind)
+ if len(types)==0{text+="\n\nСписок пока недоступен. Обнови типы приёма."}
  if len(types)>0&&!hasType(types,v.Config.Kind){text+="\n\nТекущего типа нет в расписании."}
  if note!=""{text+="\n\n"+note}
  // A deterministic short hash is stable across renders, and no raw name is
  // sent as callback data. Every choice is validated against the latest snapshot.
  choices,rows:=typeButtons(types,v.Config.Kind)
  h.typeChoices=choices
- rows=append(rows,row(btn("Проверить",cbCheck),btn("Назад",cbSettings)))
+ rows=append(rows,row(btn("Обновить типы",cbRefreshTypes),btn("Назад",cbSettings)))
  return h.render("types",text,keyboard(rows...))
 }
 func (h *handler) prompt(mode,note string)error{
@@ -118,8 +129,13 @@ func (h *handler) prompt(mode,note string)error{
 }
 func (h *handler) handleText(c tele.Context)error{
  if h.input.mode==""{return h.showHome("")}
- if !h.input.active(time.Now()){h.input.clear();return h.showFilters("Время ввода истекло.")}
+ if !h.input.active(time.Now()){mode:=h.input.mode;h.input.clear();if mode=="doctor-search"{return h.showDoctors(0,false,"Время ввода истекло.")};return h.showFilters("Время ввода истекло.")}
  mode:=h.input.mode
+ if mode=="doctor-search"{
+  h.doctorQuery=normalize(c.Text());h.input.clear()
+  if e:=h.showDoctors(0,false,"");e!=nil{return e}
+  _=c.Bot().Delete(c.Message());return nil
+ }
  filter,e:=parseDateFilter(mode,c.Text())
  if e!=nil{return h.prompt(mode,e.Error())}
  if e=h.monitor.update(func(s *menuState)error{s.Filter=filter;return nil});e!=nil{return h.prompt(mode,"Не удалось сохранить фильтр.")}
@@ -139,15 +155,17 @@ func (h *handler) handleCallback(c tele.Context)error{
   h.respawn=true
   defer func(){h.respawn=false}()
  }
+ if strings.HasPrefix(data,"dep-page:")||strings.HasPrefix(data,"doc-page:")||strings.HasPrefix(data,"dep:")||strings.HasPrefix(data,"doc:"){return h.catalogCallback(data)}
  if strings.HasPrefix(data,"page:"){
   n,e:=strconv.Atoi(strings.TrimPrefix(data,"page:"));if e!=nil||n<0{return h.showSlots(0)}
   return h.showSlots(n)
  }
  if strings.HasPrefix(data,"type:"){
+  if h.current!="types"{return nil}
   kind,ok:=h.typeChoices[data]
   if !ok{return h.showTypes("Кнопка устарела. Выбери тип снова.")}
   e:=h.monitor.update(func(s *menuState)error{
-   if !hasType(typesForDoctor(s.effective(h.monitor.base),s.Last),kind){return errors.New("type unavailable")}
+   if !hasType(s.appointmentTypes(s.effective(h.monitor.base)),kind){return errors.New("type unavailable")}
    s.AppointmentType=kind;return nil
   })
   if e!=nil{return h.showTypes("Не удалось выбрать тип.")}
@@ -160,6 +178,15 @@ func (h *handler) handleCallback(c tele.Context)error{
  case cbStats:return h.showStats()
  case cbSettings:return h.showSettings("")
  case cbTypes:return h.showTypes("")
+ case cbDepartments:return h.showDepartments(0,false,"")
+ case cbRefreshDepartments:return h.showDepartments(0,true,"")
+ case cbDoctors:h.doctorQuery="";return h.showDoctors(0,false,"")
+ case cbRefreshDoctors:return h.showDoctors(0,true,"")
+ case cbSearchDoctor:
+  if e:=h.render("doctor-search","Введи фамилию или часть ФИО.",backKeyboard(cbDoctors));e!=nil{return e}
+  h.input.begin("doctor-search");return nil
+ case cbClearSearch:h.doctorQuery="";return h.showDoctors(0,false,"")
+ case cbRefreshTypes:return h.refreshTypes()
  case cbInterval:return h.showIntervals()
  case cbFilter:return h.showFilters("")
  case cbBefore:return h.prompt("before","")

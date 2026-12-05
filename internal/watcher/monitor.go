@@ -13,6 +13,7 @@ import (
 // or atomically update settings; no network I/O is performed under mu.
 type monitor struct {
  mu sync.Mutex
+ portalMu sync.Mutex
  base config
  client *http.Client
  state menuState
@@ -56,7 +57,7 @@ func (m *monitor) update(fn func(*menuState)error)error{
  m.state=candidate
  now:=time.Now()
  switch{
- case normalize(before.AppointmentType)!=normalize(candidate.AppointmentType),before.Paused&&!candidate.Paused:
+ case before.effective(m.base).scope()!=candidate.effective(m.base).scope(),before.Paused&&!candidate.Paused:
   m.next=m.earliest(now)
  case before.IntervalMinutes!=candidate.IntervalMinutes:
   m.next=m.earliest(now.Add(candidate.interval(m.base)))
@@ -68,6 +69,7 @@ func (m *monitor) update(fn func(*menuState)error)error{
 func (m *monitor) requestCheck()string{
  m.mu.Lock();defer m.mu.Unlock()
  now:=time.Now()
+ if !m.state.effective(m.base).ready(){return "Сначала выбери специальность, врача и тип приёма."}
  if now.Before(m.blockedUntil){return "Портал временно ограничил запросы."}
  if m.busy{return "Проверка уже выполняется."}
  if now.Before(m.lastFetch.Add(time.Minute)){return "Повторная проверка доступна через минуту."}
@@ -77,7 +79,7 @@ func (m *monitor) requestCheck()string{
 func (m *monitor) run(ctx context.Context){
  for ctx.Err()==nil{
   m.mu.Lock()
-  due:=!m.state.Paused||m.manual
+  due:=m.state.effective(m.base).ready()&&(!m.state.Paused||m.manual)
   next:=m.earliest(m.next)
   ready:=due&&!time.Now().Before(next)
   m.mu.Unlock()
@@ -89,9 +91,10 @@ func (m *monitor) run(ctx context.Context){
  }
 }
 func (m *monitor) check(ctx context.Context){
+ m.portalMu.Lock()
  m.mu.Lock()
  now:=time.Now()
- if (m.state.Paused&&!m.manual)||now.Before(m.earliest(m.next)){m.mu.Unlock();return}
+ if !m.state.effective(m.base).ready()||(m.state.Paused&&!m.manual)||now.Before(m.earliest(m.next)){m.mu.Unlock();m.portalMu.Unlock();return}
  c:=m.state.effective(m.base)
  manual:=m.manual
  m.manual=false;m.busy=true;m.lastFetch=now
@@ -111,7 +114,10 @@ func (m *monitor) check(ctx context.Context){
   }
  }
  deliver:=same&&err==nil&&(!m.state.Paused||manual)
+ var backoff *retryError
+ if errors.As(err,&backoff){m.blockedUntil=maxTime(m.blockedUntil,time.Now().Add(backoff.wait))}
  m.mu.Unlock()
+ m.portalMu.Unlock()
  if deliver&&len(changes)>0&&m.notify!=nil{err=m.notify(c,current,changes)}
  m.mu.Lock()
  if deliver&&err==nil{
@@ -121,7 +127,7 @@ func (m *monitor) check(ctx context.Context){
   m.lastErr=err.Error()
   log.Printf("check failed: %v",err)
   var retry *retryError
-  if errors.As(err,&retry){m.blockedUntil=time.Now().Add(retry.wait)}
+  if errors.As(err,&retry){m.blockedUntil=maxTime(m.blockedUntil,time.Now().Add(retry.wait))}
  }else if same{m.lastErr="нет"}
  if c.scope()!=m.state.effective(m.base).scope(){m.next=m.earliest(time.Now())}else{m.next=m.earliest(time.Now().Add(m.state.interval(m.base)))}
  m.busy=false

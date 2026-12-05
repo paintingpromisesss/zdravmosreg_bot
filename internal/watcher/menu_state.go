@@ -15,6 +15,7 @@ type menuState struct {
  Filter dateFilter `json:"date_filter"`
  IntervalMinutes int `json:"interval_minutes"`
  AppointmentType string `json:"appointment_type,omitempty"`
+ Target watchTarget `json:"target"`
  Last snapshot `json:"last_observed"`
  LastAt time.Time `json:"last_observed_at"`
  Samples int `json:"samples"`
@@ -27,15 +28,13 @@ type slotEvent struct {
  Available bool `json:"available"`
 }
 func loadMenu(c config)(menuState,error){
- s:=menuState{AppointmentType:c.Kind,IntervalMinutes:int(c.Interval/time.Minute)}
- if s.AppointmentType==""{s.AppointmentType=defaultAppointmentType}
+ s:=menuState{AppointmentType:c.Kind,IntervalMinutes:int(c.Interval/time.Minute),Target:watchTarget{Department:c.Department,DepartmentName:c.DepartmentName,Doctor:c.Doctor,DoctorID:c.DoctorID,LPU:c.LPU}}
  if s.IntervalMinutes==0{s.IntervalMinutes=int(defaultInterval/time.Minute)}
  b,e:=os.ReadFile(c.State+".menu.json")
  if os.IsNotExist(e){return s,nil}
  if e!=nil{return s,errors.New("cannot read menu state")}
  if json.Unmarshal(b,&s)!=nil || s.IntervalMinutes<0 || s.IntervalMinutes>1440{return s,errors.New("invalid menu state")}
  if !s.Filter.valid(){return s,errors.New("invalid saved date filter")}
- if s.AppointmentType==""{s.AppointmentType=c.Kind;if s.AppointmentType==""{s.AppointmentType=defaultAppointmentType}}
  if s.IntervalMinutes==0{s.IntervalMinutes=int(c.Interval/time.Minute);if s.IntervalMinutes==0{s.IntervalMinutes=int(defaultInterval/time.Minute)}}
  return s,nil
 }
@@ -70,7 +69,36 @@ func (s *menuState) observe(now time.Time,current snapshot){
 }
 
 func (s menuState) effective(c config)config{
- if s.AppointmentType!=""{c.Kind=s.AppointmentType}
+ c.Doctor=s.Target.Doctor;c.DoctorID=s.Target.DoctorID;c.Department=s.Target.Department;c.DepartmentName=s.Target.DepartmentName;c.LPU=s.Target.LPU
+ c.Kind=s.AppointmentType
  c.Interval=s.interval(c)
  return c
+}
+
+type watchTarget struct {
+ Department string `json:"department"`
+ DepartmentName string `json:"department_name,omitempty"`
+ Doctor string `json:"doctor,omitempty"`
+ DoctorID string `json:"doctor_id,omitempty"`
+ LPU string `json:"lpu,omitempty"`
+ Facility string `json:"facility,omitempty"`
+ Types []string `json:"types,omitempty"`
+}
+func (s *menuState) selectDepartment(d department){
+ if s.Target.Department!=d.ID{
+  s.Target=watchTarget{Department:d.ID,DepartmentName:d.Title}
+  s.AppointmentType=""
+  s.Last=snapshot{};s.LastAt=time.Time{}
+ }else{s.Target.DepartmentName=d.Title}
+}
+func (s *menuState) selectDoctor(d catalogDoctor){
+ if s.Target.DoctorID!=d.ID||s.Target.LPU!=d.LPU{
+  s.AppointmentType=""
+  s.Last=snapshot{};s.LastAt=time.Time{}
+ }
+ s.Target.Doctor=d.Name;s.Target.DoctorID=d.ID;s.Target.LPU=d.LPU;s.Target.Facility=d.Facility;s.Target.Types=d.Types
+}
+func (s menuState) appointmentTypes(c config)[]string{
+ if s.Last.Counts!=nil&&sameDoctorScope(c,s.Last){return s.Last.Types}
+ return s.Target.Types
 }

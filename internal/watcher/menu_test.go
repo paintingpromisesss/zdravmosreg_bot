@@ -19,10 +19,10 @@ func TestMenuStateAndHistory(t *testing.T){
  loaded,e:=loadMenu(c)
  if e!=nil||loaded.Filter.Mode!="before"||loaded.Filter.To!="2030-01-03"||!loaded.Paused||loaded.interval(c)!=5*time.Minute||loaded.Samples!=2{t.Fatal("state not restored")}
 }
-func TestPersistedSettingsOverrideLegacyEnv(t *testing.T){
+func TestPersistedSettingsOverrideDefaults(t *testing.T){
  c:=config{State:filepath.Join(t.TempDir(),"state.json"),Kind:"legacy",Interval:15*time.Minute}
  s,e:=loadMenu(c)
- if e!=nil||s.AppointmentType!="legacy"||s.IntervalMinutes!=15{t.Fatal("legacy settings not migrated")}
+ if e!=nil||s.AppointmentType!="legacy"||s.IntervalMinutes!=15{t.Fatal("initial settings not applied")}
  s.AppointmentType="new";s.IntervalMinutes=5
  if e:=saveMenu(c,s);e!=nil{t.Fatal(e)}
  c.Kind="other";c.Interval=10*time.Minute

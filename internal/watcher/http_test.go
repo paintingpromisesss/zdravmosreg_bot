@@ -23,7 +23,7 @@ func TestPolicySpaces(t *testing.T){
  if e!=nil||c.Polis!="1234567890123456"{t.Fatal("policy normalization failed")}
 }
 func TestScheduleReadOnly(t *testing.T){
- c:=config{Doctor:"test",Department:"76",Kind:"visit",Polis:"123",Birthday:"2000-01-01",Interval:time.Minute}
+ c:=config{Doctor:"test",DoctorID:"d",LPU:"l",Department:"76",Kind:"visit",Polis:"123",Birthday:"2000-01-01",Interval:time.Minute}
  day:=time.Now().In(msk).AddDate(0,0,1).Format("2006-01-02")
  calls:=0
  client:=&http.Client{Transport:roundTripFunc(func(r *http.Request)(*http.Response,error){

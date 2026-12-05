@@ -9,12 +9,12 @@ import (
 )
 
 const scheduleDays = 21
-const defaultAppointmentType = "Прием пациентов с 18 лет"
 const defaultInterval = 10*time.Minute
 
 type config struct {
 	Doctor, Department, LPU, Kind, Polis, Birthday, Token, Chat, State string
 	Interval time.Duration
+ DoctorID, DepartmentName string
 }
 
 func env(key, fallback string) string {
@@ -24,16 +24,11 @@ func env(key, fallback string) string {
 
 func loadConfig(check bool) (config, error) {
 	c := config{
-		Doctor: env("DOCTOR_NAME", ""), Department: env("DEPARTMENT_ID", "76"),
-		LPU: env("LPU_CODE", ""), Kind: env("APPOINTMENT_TYPE", defaultAppointmentType),
 		Polis: strings.Join(strings.Fields(env("POLIS_NUMBER", "")), ""), Birthday: env("BIRTHDAY", ""),
 		Token: env("TELEGRAM_BOT_TOKEN", ""), Chat: env("TELEGRAM_CHAT_ID", ""),
 		State: env("STATE_FILE", "./data/state.json"),
 	}
-	// Legacy .env values seed settings only until menu state is persisted.
 	c.Interval = defaultInterval
-	if d,e:=time.ParseDuration(env("POLL_INTERVAL",""));e==nil&&d>=time.Minute&&d<=24*time.Hour&&d%time.Minute==0{c.Interval=d}
-	if c.Doctor == "" { return c, errors.New("DOCTOR_NAME is required") }
 	if (c.Polis == "") != (c.Birthday == "") { return c, errors.New("set both POLIS_NUMBER and BIRTHDAY, or neither") }
 	for _, r := range c.Polis {
 		if r < '0' || r > '9' { return c, errors.New("POLIS_NUMBER must contain digits (spaces are ignored)") }
@@ -49,5 +44,8 @@ func normalize(s string) string {
 	return strings.ReplaceAll(strings.ToLower(strings.Join(strings.Fields(s), " ")), "ё", "е")
 }
 func (c config) scope() string {
-	return strings.Join([]string{normalize(c.Doctor), c.Department, c.LPU, normalize(c.Kind), strconv.Itoa(scheduleDays)}, "|")
+	return strings.Join([]string{"id:"+c.DoctorID, c.Department, c.LPU, normalize(c.Kind), strconv.Itoa(scheduleDays)}, "|")
 }
+
+func (c config) doctorReady()bool{return c.Department!=""&&c.Doctor!=""&&c.DoctorID!=""&&c.LPU!=""}
+func (c config) ready()bool{return c.doctorReady()&&c.Kind!=""}

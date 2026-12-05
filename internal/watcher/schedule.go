@@ -35,6 +35,7 @@ type block struct {
 type wireResponse struct {
 	Items *[]struct {
 		LPU string `json:"lpu_code"`
+  Facility struct{Name string `json:"name"`;Address string `json:"address"`} `json:"lpu"`
 		Doctors []struct {
 			ID string `json:"id"`
 			Name string `json:"displayName"`
@@ -68,7 +69,7 @@ func parseSchedule(r io.Reader, c config, today string) (snapshot, error) {
 		for _, d := range item.Doctors {
 			lpu := d.LPU
 			if lpu == "" { lpu = item.LPU }
-			if normalize(d.Name) != normalize(c.Doctor) || (c.LPU != "" && lpu != c.LPU) { continue }
+			if d.ID!=c.DoctorID||lpu!=c.LPU{continue}
 			var schedule *[]block
 			if d.Schedule != nil {
 				bs := make([]block, 0, len(*d.Schedule))
@@ -81,7 +82,7 @@ func parseSchedule(r io.Reader, c config, today string) (snapshot, error) {
 		}
 	}
 	if len(found) == 0 { return snapshot{}, errors.New("doctor not found; check department, name, LPU and access") }
-	if len(found) != 1 { return snapshot{}, errors.New("ambiguous doctor match; specify LPU_CODE") }
+	if len(found) != 1 { return snapshot{}, errors.New("ambiguous doctor identity; select another doctor") }
 	d := found[0]
 	if d.ID == "" || d.Schedule == nil { return snapshot{}, errors.New("doctor ID or schedule missing") }
 	s := snapshot{DoctorID:d.ID, LPU:d.LPU, Scope:c.scope(), Counts:make(map[string]int)}
@@ -109,6 +110,7 @@ type retryError struct { wait time.Duration; msg string }
 func (e *retryError) Error() string { return e.msg }
 
 func fetch(ctx context.Context, client *http.Client, c config) (snapshot, error) {
+ if !c.ready(){return snapshot{},errors.New("select specialty, doctor and appointment type in Telegram")}
 	u, _ := url.Parse(apiURL)
 	q := u.Query()
 	q.Set("departmentId", c.Department)

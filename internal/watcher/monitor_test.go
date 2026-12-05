@@ -9,7 +9,7 @@ import (
  "time"
 )
 func TestMonitorDoesNotBlockSettingsDuringFetch(t *testing.T){
- c:=config{State:filepath.Join(t.TempDir(),"state.json"),Doctor:"test",Department:"76",Kind:"visit",Interval:time.Minute}
+ c:=config{State:filepath.Join(t.TempDir(),"state.json"),Doctor:"test",DoctorID:"d",LPU:"l",Department:"76",Kind:"visit",Interval:time.Minute}
  started,release:=make(chan struct{}),make(chan struct{})
  day:=time.Now().In(msk).AddDate(0,0,1).Format("2006-01-02")
  client:=&http.Client{Transport:roundTripFunc(func(r *http.Request)(*http.Response,error){

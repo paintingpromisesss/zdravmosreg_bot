@@ -17,6 +17,13 @@ const(
  cbPause="nav:pause"
  cbResume="nav:resume"
  cbTypes="nav:types"
+ cbDepartments="nav:departments"
+ cbDoctors="nav:doctors"
+ cbRefreshDepartments="nav:refresh-departments"
+ cbRefreshDoctors="nav:refresh-doctors"
+ cbSearchDoctor="nav:search-doctor"
+ cbClearSearch="nav:clear-search"
+ cbRefreshTypes="nav:refresh-types"
  cbInterval="nav:interval"
  cbFilter="nav:filter"
  cbAll="nav:all"
@@ -32,7 +39,7 @@ func homeKeyboard(paused bool)*tele.ReplyMarkup{
  return keyboard(row(btn("Талоны",cbSlots),btn("Проверить сейчас",cbCheck)),row(btn("Статистика",cbStats),pause),row(btn("Настройки",cbSettings)))
 }
 func settingsKeyboard()*tele.ReplyMarkup{
- return keyboard(row(btn("Тип приёма",cbTypes)),row(btn("Интервал проверок",cbInterval)),row(btn("Фильтр дат",cbFilter)),row(btn("Назад",cbHome)))
+ return keyboard(row(btn("Специальность",cbDepartments)),row(btn("Врач",cbDoctors)),row(btn("Тип приёма",cbTypes)),row(btn("Интервал проверок",cbInterval)),row(btn("Фильтр дат",cbFilter)),row(btn("Назад",cbHome)))
 }
 func intervalKeyboard(n int)*tele.ReplyMarkup{
  choice:=func(v int)tele.InlineButton{return btn(selected(strconv.Itoa(v)+" мин",n==v),"nav:"+strconv.Itoa(v))}

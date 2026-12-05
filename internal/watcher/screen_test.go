@@ -16,7 +16,7 @@ func TestHomeAndSettingsKeyboards(t *testing.T){
   for _,row:=range rows{for _,b:=range row{n++;if b.Data=="nav:collapse"{t.Fatal("obsolete collapse")}}}
   if n!=5{t.Fatal("unexpected menu buttons")}
  }
- if len(settingsKeyboard().InlineKeyboard)!=4{t.Fatal("settings must have three sections and back")}
+ if len(settingsKeyboard().InlineKeyboard)!=6{t.Fatal("settings must have five sections and back")}
  choices,rows:=typeButtons([]string{"Прием по очереди","Длинное название типа приёма"}, "Приём по очереди")
  if len(choices)!=2||len(rows)!=2||!strings.HasPrefix(rows[0][0].Text,"✓ ")||len(rows[0][0].Data)>64{t.Fatal("invalid type buttons")}
 }
@@ -48,7 +48,7 @@ func TestPanelMorphAndNotificationIsolation(t *testing.T){
 }
 
 func TestSlashRespawnsPanelAndLeavesNotification(t *testing.T){
- c:=config{State:filepath.Join(t.TempDir(),"state.json"),Token:"test",Chat:"123",Doctor:"test",Department:"76",Kind:"visit"}
+ c:=config{State:filepath.Join(t.TempDir(),"state.json"),Token:"test",Chat:"123",Doctor:"test",DoctorID:"d",LPU:"l",Department:"76",Kind:"visit"}
  m,e:=newMonitor(c,newClient());if e!=nil{t.Fatal(e)}
  if e=m.update(func(s *menuState)error{s.PanelID=42;return nil});e!=nil{t.Fatal(e)}
  var deleted []string

@@ -7,7 +7,7 @@ import (
  "time"
 )
 func validSlotSnapshot(c config,s snapshot)bool{
- return s.Scope==c.scope()+"|exact-v2"&&s.DoctorID!=""&&s.LPU!=""
+ return c.ready()&&s.Scope==c.scope()+"|exact-v2"&&s.DoctorID==c.DoctorID&&s.LPU==c.LPU
 }
 func availableKeys(s snapshot,now time.Time)[]string{
  var keys []string

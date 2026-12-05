@@ -31,7 +31,10 @@ type detailResponse struct {
 }
 
 func portalRequest(ctx context.Context, c config, path string, q url.Values) (*http.Request,error) {
- u,err:=url.Parse(apiURL+path)
+ return portalGET(ctx,c,apiURL+path,q)
+}
+func portalGET(ctx context.Context,c config,endpoint string,q url.Values)(*http.Request,error){
+ u,err:=url.Parse(endpoint)
  if err!=nil { return nil,errors.New("invalid portal endpoint") }
  if q==nil { q=make(url.Values) }
  if c.Polis!="" { q.Set("number",c.Polis); q.Set("birthday",c.Birthday) }

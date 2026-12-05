@@ -16,6 +16,7 @@ func run(ctx context.Context, c config, check bool) error {
 		settings,err:=loadMenu(c)
 		if err!=nil{return err}
 		c=settings.effective(c)
+  if !c.ready(){return fmt.Errorf("select specialty, doctor and appointment type in Telegram before -check")}
 		s, err := fetch(ctx, client, c)
 		if err != nil { return err }
 		total := 0
