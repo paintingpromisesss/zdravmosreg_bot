@@ -14,7 +14,7 @@ func navCommand(data string)(string,bool){
  commands:=map[string]string{
   "nav:home":"Меню","nav:check":"Проверить сейчас","nav:slots":"Свободные талоны",
   "nav:pause":"Пауза","nav:resume":"Возобновить","nav:stats":"Статистика","nav:settings":"Настройки",
-  "nav:all":"Все даты","nav:before":"До даты","nav:range":"Период","nav:5":"5 мин","nav:10":"10 мин",
+  "nav:all":"Все даты","nav:before":"До даты","nav:range":"Период","nav:types":"Тип приёма","nav:5":"5 мин","nav:10":"10 мин",
   "nav:15":"15 мин","nav:30":"30 мин","nav:collapse":"Свернуть",
  }
  cmd,ok:=commands[data];return cmd,ok
@@ -30,6 +30,7 @@ func selected(label string,on bool)string{if on{return "✓ "+label};return labe
 func settingsRows(s menuState,c config)[][]inlineButton{
  n:=s.interval(c)/time.Minute
  return [][]inlineButton{
+  {navButton("Тип приёма","types")},
   {navButton(selected("Все даты",s.Filter.Mode==""),"all")},
   {navButton(selected("До даты",s.Filter.Mode=="before"),"before"),navButton(selected("Период",s.Filter.Mode=="range"),"range")},
   {navButton(selected("5 мин",n==5),"5"),navButton(selected("10 мин",n==10),"10")},

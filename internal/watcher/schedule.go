@@ -55,6 +55,7 @@ type snapshot struct {
 	LPU string `json:"lpu,omitempty"`
 	Scope string `json:"scope"`
 	Counts map[string]int `json:"counts"`
+	Types []string `json:"appointment_types,omitempty"`
 }
 
 func parseSchedule(r io.Reader, c config, today string) (snapshot, error) {
@@ -84,12 +85,11 @@ func parseSchedule(r io.Reader, c config, today string) (snapshot, error) {
 	d := found[0]
 	if d.ID == "" || d.Schedule == nil { return snapshot{}, errors.New("doctor ID or schedule missing") }
 	s := snapshot{DoctorID:d.ID, LPU:d.LPU, Scope:c.scope(), Counts:make(map[string]int)}
-	matched := 0
-	types := map[string]bool{}
+	types := map[string]string{}
 	for _, b := range *d.Schedule {
-		types[b.Kind] = true
+		kind:=strings.TrimSpace(b.Kind)
+		if kind!=""&&types[normalize(kind)]==""{types[normalize(kind)]=kind}
 		if normalize(b.Kind) != normalize(c.Kind) { continue }
-		matched++
 		if len(b.Date) < 10 || b.Count == nil || *b.Count < 0 {
 			return snapshot{}, errors.New("invalid matching schedule block")
 		}
@@ -99,12 +99,9 @@ func parseSchedule(r io.Reader, c config, today string) (snapshot, error) {
 		key := strings.Join([]string{date, b.From, b.To}, " | ")
 		s.Counts[key] += *b.Count
 	}
-	if matched == 0 && len(*d.Schedule) > 0 {
-		names := make([]string, 0, len(types))
-		for name := range types { names = append(names, name) }
-		sort.Strings(names)
-		return snapshot{}, fmt.Errorf("appointment type not found; API types: %q", names)
-	}
+	// Discover types even if the currently selected type is temporarily absent.
+	for _,name:=range types{s.Types=append(s.Types,name)}
+	sort.Strings(s.Types)
 	return s, nil
 }
 
@@ -115,7 +112,7 @@ func fetch(ctx context.Context, client *http.Client, c config) (snapshot, error)
 	u, _ := url.Parse(apiURL)
 	q := u.Query()
 	q.Set("departmentId", c.Department)
-	q.Set("days", strconv.Itoa(c.Days))
+	q.Set("days", strconv.Itoa(scheduleDays))
 	if c.LPU != "" { q.Set("lpuCode", c.LPU) }
 	// Optional credentials are the user's own policy details, as used by the portal client.
 	// No guessed identifiers, fabricated session or bypass of access controls.

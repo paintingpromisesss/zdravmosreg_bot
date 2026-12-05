@@ -8,10 +8,13 @@ import (
 	"time"
 )
 
+const scheduleDays = 21
+const defaultAppointmentType = "Прием пациентов с 18 лет"
+const defaultInterval = 10*time.Minute
+
 type config struct {
 	Doctor, Department, LPU, Kind, Polis, Birthday, Token, Chat, State string
 	Interval time.Duration
-	Days int
 }
 
 func env(key, fallback string) string {
@@ -22,16 +25,14 @@ func env(key, fallback string) string {
 func loadConfig(check bool) (config, error) {
 	c := config{
 		Doctor: env("DOCTOR_NAME", ""), Department: env("DEPARTMENT_ID", "76"),
-		LPU: env("LPU_CODE", ""), Kind: env("APPOINTMENT_TYPE", "Прием пациентов с 18 лет"),
+		LPU: env("LPU_CODE", ""), Kind: env("APPOINTMENT_TYPE", defaultAppointmentType),
 		Polis: strings.Join(strings.Fields(env("POLIS_NUMBER", "")), ""), Birthday: env("BIRTHDAY", ""),
 		Token: env("TELEGRAM_BOT_TOKEN", ""), Chat: env("TELEGRAM_CHAT_ID", ""),
 		State: env("STATE_FILE", "./data/state.json"),
 	}
-	var err error
-	c.Interval, err = time.ParseDuration(env("POLL_INTERVAL", "10m"))
-	if err != nil || c.Interval < time.Minute { return c, errors.New("POLL_INTERVAL must be at least 1m") }
-	c.Days, err = strconv.Atoi(env("SCHEDULE_DAYS", "21"))
-	if err != nil || c.Days < 1 || c.Days > 21 { return c, errors.New("SCHEDULE_DAYS must be 1..21") }
+	// Legacy .env values seed settings only until menu state is persisted.
+	c.Interval = defaultInterval
+	if d,e:=time.ParseDuration(env("POLL_INTERVAL",""));e==nil&&d>=time.Minute&&d<=24*time.Hour&&d%time.Minute==0{c.Interval=d}
 	if c.Doctor == "" { return c, errors.New("DOCTOR_NAME is required") }
 	if (c.Polis == "") != (c.Birthday == "") { return c, errors.New("set both POLIS_NUMBER and BIRTHDAY, or neither") }
 	for _, r := range c.Polis {
@@ -48,5 +49,5 @@ func normalize(s string) string {
 	return strings.ReplaceAll(strings.ToLower(strings.Join(strings.Fields(s), " ")), "ё", "е")
 }
 func (c config) scope() string {
-	return strings.Join([]string{normalize(c.Doctor), c.Department, c.LPU, normalize(c.Kind), strconv.Itoa(c.Days)}, "|")
+	return strings.Join([]string{normalize(c.Doctor), c.Department, c.LPU, normalize(c.Kind), strconv.Itoa(scheduleDays)}, "|")
 }

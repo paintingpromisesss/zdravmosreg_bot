@@ -28,3 +28,16 @@ func TestMenuOwner(t *testing.T){
  u.Message.Chat.Type="group"
  if allowedUpdate(u,123,now){t.Fatal("group accepted")}
 }
+
+func TestPersistedSettingsOverrideLegacyEnv(t *testing.T){
+ c:=config{State:filepath.Join(t.TempDir(),"state.json"),Kind:"legacy",Interval:15*time.Minute}
+ s,e:=loadMenu(c)
+ if e!=nil||s.AppointmentType!="legacy"||s.IntervalMinutes!=15{t.Fatal("legacy settings not migrated")}
+ s.AppointmentType="new";s.IntervalMinutes=5
+ if e:=saveMenu(c,s);e!=nil{t.Fatal(e)}
+ c.Kind="other";c.Interval=10*time.Minute
+ s,e=loadMenu(c)
+ if e!=nil{t.Fatal(e)}
+ effective:=s.effective(c)
+ if effective.Kind!="new"||effective.Interval!=5*time.Minute{t.Fatal("saved settings did not win")}
+}

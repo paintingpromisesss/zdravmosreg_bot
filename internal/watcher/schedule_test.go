@@ -42,3 +42,15 @@ func TestReappearance(t *testing.T) {
 	b:=snapshot{DoctorID:"1",Scope:"s",Counts:map[string]int{"x":0}}
 	if len(increases(a,b))!=0 || len(increases(b,a))!=1 { t.Fatal("incorrect reappearance logic") }
 }
+
+func TestDiscoverAppointmentTypesWithoutSelectedType(t *testing.T){
+ raw:=`{"items":[{"lpu_code":"12","doctors":[{"id":"d","displayName":"Test","schedule":[{"date":"2030-01-02","docBusyType":{"name":"Прием по очереди"},"count_tickets":0},{"date":"2030-01-03","docBusyType":{"name":"Приём по очереди"},"count_tickets":0},{"date":"2030-01-04","docBusyType":{"name":"Другой прием"},"count_tickets":1}]}]}]}`
+ c:=config{Doctor:"Test",Department:"76",Kind:"missing"}
+ s,e:=parseSchedule(strings.NewReader(raw),c,"2030-01-01")
+ if e!=nil||len(s.Counts)!=0||len(s.Types)!=2||!hasType(s.Types,"Приём по очереди"){t.Fatalf("types=%v counts=%v err=%v",s.Types,s.Counts,e)}
+ s.Scope+="|exact-v2"
+ c.Kind="Другой прием"
+ if len(typesForDoctor(c,s))!=2{t.Fatal("lost type list on switch")}
+ c.Department="17"
+ if len(typesForDoctor(c,s))!=0{t.Fatal("foreign type list accepted")}
+}

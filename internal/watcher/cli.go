@@ -13,11 +13,16 @@ import (
 func run(ctx context.Context, c config, check bool) error {
 	client := newClient()
 	if check {
+		settings,err:=loadMenu(c)
+		if err!=nil{return err}
+		c=settings.effective(c)
 		s, err := fetch(ctx, client, c)
 		if err != nil { return err }
 		total := 0
 		for _, n := range s.Counts { total += n }
 		fmt.Printf("API OK; exact slots: %d; available: %d\n",len(s.Counts),total)
+		fmt.Printf("Appointment type: %s; API types: %q\n",c.Kind,s.Types)
+		if len(s.Types)>0&&!hasType(s.Types,c.Kind){fmt.Println("Selected appointment type is absent from the current schedule; choose another in Telegram.")}
 		for _, x := range increases(snapshot{},s) { fmt.Printf("%s: %d\n",x.Key,x.After) }
 		return nil
 	}

@@ -36,6 +36,7 @@ type inlineAction struct{
  snap snapshot
  keys []string
  page int
+ appointmentType string
 }
 type inlineActions struct{
  items map[string]inlineAction
@@ -104,7 +105,7 @@ func sendSlotButtons(ctx context.Context,client *http.Client,c config,a *inlineA
   parts:=strings.Split(key," | ")
   lines=append(lines,t.In(msk).Format("02.01 · 15:04")+"–"+parts[2])
  }
- msg+=fmt.Sprintf("\n%s\n\n%s\n\n%d свободно · %d/%d · МСК",c.Doctor,strings.Join(lines,"\n"),len(keys),page+1,pages)
+ msg+=fmt.Sprintf("\n%s\n%s\n\n%s\n\n%d свободно · %d/%d · МСК",c.Doctor,c.Kind,strings.Join(lines,"\n"),len(keys),page+1,pages)
  var rows [][]inlineButton
  var nav []inlineButton
  if page>0{nav=append(nav,a.button("‹",inlineAction{kind:"page",snap:s,keys:keys,page:page-1},30*time.Minute))}

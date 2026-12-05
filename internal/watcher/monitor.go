@@ -14,6 +14,9 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
  owner,e:=strconv.ParseInt(c.Chat,10,64)
  if e!=nil||owner<=0{return errors.New("TELEGRAM_CHAT_ID must be your private Telegram chat ID")}
  s,e:=loadMenu(c);if e!=nil{return e}
+ // Persist migrated defaults before old environment settings are removed.
+ if e:=saveMenu(c,s);e!=nil{return e}
+ c=s.effective(c)
  notified,e:=readState(c.State);if e!=nil{return e}
  next:=time.Now()
  var offset int64
@@ -32,13 +35,13 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
   show(msg,homeRows(s.Paused))
  }
  settings:=func(note string){
-  msg:="Настройки\n\nУведомления: "+s.Filter.label()+"\nИнтервал: "+s.interval(c).String()
+  msg:="Настройки\n\nТип приёма: "+c.Kind+"\nУведомления: "+s.Filter.label()+"\nИнтервал: "+s.interval(c).String()
   if note!=""{msg=note+"\n\n"+msg}
   show(msg,settingsRows(s,c))
  }
  persist:=func(candidate menuState)bool{
   if e:=saveMenu(c,candidate);e!=nil{settings("Не удалось сохранить настройки.");return false}
-  s=candidate;return true
+  s=candidate;c=s.effective(c);return true
  }
  check:=func(manual bool){
   if time.Now().Before(blockedUntil){next=blockedUntil;if manual{home("Портал ограничил запросы. Попробуй позже.")};return}
@@ -69,6 +72,19 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
   next=time.Now().Add(s.interval(c))
   if blockedUntil.After(next){next=blockedUntil}
   if manual{if err!=nil{home("Не удалось обновить расписание.")}else{home("Расписание обновлено.")}}
+ }
+ typesView:=func(note string){
+  types:=typesForDoctor(c,s.Last)
+  msg:="Тип приёма\n\nТекущий: "+c.Kind
+  if note!=""{msg+="\n\n"+note}
+  if len(types)==0{msg+="\n\nСписок пока недоступен. Обнови расписание."}
+  if len(types)>0&&!hasType(types,c.Kind){msg+="\n\nТекущего типа нет в последнем расписании."}
+  var rows [][]inlineButton
+  for _,kind:=range types{
+   rows=append(rows,[]inlineButton{actions.button(selected(kind,normalize(kind)==normalize(c.Kind)),inlineAction{kind:"appointment-type",appointmentType:kind},30*time.Minute)})
+  }
+  rows=append(rows,[]inlineButton{navButton("Проверить","check"),navButton("Назад","settings")})
+  show(msg,rows)
  }
  prompt:=func(mode,note string){
   pending=mode;pendingUntil=time.Now().Add(5*time.Minute)
@@ -103,6 +119,7 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
    if persist(candidate){next=time.Now();if blockedUntil.After(next){next=blockedUntil};home("")}
   case "/stats","Статистика":show(statsText(s),backRows())
   case "/settings","Настройки":settings("")
+  case "Тип приёма":typesView("")
   case "Все даты":
    candidate:=s;candidate.Filter=dateFilter{}
    if persist(candidate){settings("")}
@@ -127,9 +144,21 @@ func runMenu(ctx context.Context,client *http.Client,c config)error{
    handle(command,true);return
   }
   act,ok:=actions.take(q.Data,time.Now())
-  if !ok||act.kind!="page"{_ = tgCall(ctx,client,c,"answerCallbackQuery",map[string]any{"callback_query_id":q.ID,"text":"Кнопка устарела. Открой /menu."},nil);return}
+  if !ok||(act.kind!="page"&&act.kind!="appointment-type"){_ = tgCall(ctx,client,c,"answerCallbackQuery",map[string]any{"callback_query_id":q.ID,"text":"Кнопка устарела. Открой /menu."},nil);return}
   pending=""
   _=tgCall(ctx,client,c,"answerCallbackQuery",map[string]any{"callback_query_id":q.ID},nil)
+  if act.kind=="appointment-type"{
+   if !hasType(typesForDoctor(c,s.Last),act.appointmentType){typesView("Тип больше не доступен в списке.");return}
+   if normalize(c.Kind)==normalize(act.appointmentType){typesView("");return}
+   candidate:=s;candidate.AppointmentType=act.appointmentType
+   if persist(candidate){
+    next=time.Now()
+    if earliest:=lastFetch.Add(time.Minute);earliest.After(next){next=earliest}
+    if blockedUntil.After(next){next=blockedUntil}
+    settings("Тип приёма сохранён.")
+   }
+   return
+  }
   if e:=sendSlotButtons(ctx,client,c,actions,act.snap,act.keys,act.page,"Талоны",true);e!=nil{log.Print("slot page delivery failed")}
  }
  _=tgCall(ctx,client,c,"setMyCommands",map[string]any{"commands":[]map[string]string{{"command":"menu","description":"Меню"},{"command":"slots","description":"Свободные талоны"},{"command":"settings","description":"Настройки"}}},nil)
