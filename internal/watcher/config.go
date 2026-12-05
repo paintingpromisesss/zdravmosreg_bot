@@ -29,13 +29,12 @@ func loadConfig(check bool) (config, error) {
 		State: env("STATE_FILE", "./data/state.json"),
 	}
 	c.Interval = defaultInterval
-	if (c.Polis == "") != (c.Birthday == "") { return c, errors.New("set both POLIS_NUMBER and BIRTHDAY, or neither") }
+	if c.Polis == "" { return c, errors.New("POLIS_NUMBER is required") }
+	if c.Birthday == "" { return c, errors.New("BIRTHDAY is required") }
 	for _, r := range c.Polis {
 		if r < '0' || r > '9' { return c, errors.New("POLIS_NUMBER must contain digits (spaces are ignored)") }
 	}
-	if c.Birthday != "" {
-		if _, err := time.Parse("2006-01-02", c.Birthday); err != nil { return c, errors.New("BIRTHDAY must be YYYY-MM-DD") }
-	}
+	if _, err := time.Parse("2006-01-02", c.Birthday); err != nil { return c, errors.New("BIRTHDAY must be YYYY-MM-DD") }
 	if !check && (c.Token == "" || c.Chat == "") { return c, errors.New("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required") }
 	return c, nil
 }

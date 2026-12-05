@@ -16,7 +16,6 @@ func response(status int,body string)*http.Response{
  return &http.Response{StatusCode:status,Header:make(http.Header),Body:io.NopCloser(strings.NewReader(body))}
 }
 func TestPolicySpaces(t *testing.T){
- t.Setenv("DOCTOR_NAME","test")
  t.Setenv("POLIS_NUMBER","1234 5678\u00a09012 3456")
  t.Setenv("BIRTHDAY","2000-01-01")
  c,e:=loadConfig(true)
@@ -40,4 +39,26 @@ func TestScheduleReadOnly(t *testing.T){
  })}
  s,e:=fetch(context.Background(),client,c)
  if e!=nil||calls!=2||len(s.Counts)!=1{t.Fatalf("schedule check failed: %v",e)}
+}
+
+func TestRequiredPolicyCredentials(t *testing.T){
+ for _,tc:=range []struct{ name,polis,birthday,want string }{
+  {"both missing","","","POLIS_NUMBER is required"},
+  {"policy missing"," ","2000-01-01","POLIS_NUMBER is required"},
+  {"birthday missing","1234567890123456","","BIRTHDAY is required"},
+  {"invalid policy","123a","2000-01-01","POLIS_NUMBER must contain digits (spaces are ignored)"},
+  {"invalid birthday","1234567890123456","01.01.2000","BIRTHDAY must be YYYY-MM-DD"},
+  {"valid","1234567890123456","2000-01-01",""},
+ }{
+  t.Run(tc.name,func(t *testing.T){
+   t.Setenv("POLIS_NUMBER",tc.polis)
+   t.Setenv("BIRTHDAY",tc.birthday)
+   t.Setenv("TELEGRAM_BOT_TOKEN","test")
+   t.Setenv("TELEGRAM_CHAT_ID","123")
+   for _,check:=range []bool{false,true}{
+    _,e:=loadConfig(check)
+    if tc.want==""{if e!=nil{t.Fatal(e)}}else if e==nil||e.Error()!=tc.want{t.Fatalf("expected %q, got %v",tc.want,e)}
+   }
+  })
+ }
 }
