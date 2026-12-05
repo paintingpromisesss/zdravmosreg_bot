@@ -24,30 +24,14 @@ func run(ctx context.Context, c config, check bool) error {
 	return runMenu(ctx, client, c)
 }
 
-// Main runs the watcher or an explicit CLI operation.
+// Main runs the read-only watcher or an explicit schedule check.
 func Main() {
-	check := flag.Bool("check",false,"one read-only check, no notifications or state updates")
-	book := flag.String("book","","explicitly book one exact slot: YYYY-MM-DDTHH:MM")
-	appointments := flag.Bool("appointments",false,"read-only existing records check")
-	authCheck := flag.Bool("auth-check",false,"refresh own session and check existing records; no booking")
-	cancelID := flag.String("cancel","","preview cancellation of one exact record ID")
-	confirmCancel := flag.Bool("confirm-cancel",false,"actually cancel the record selected by -cancel")
+	check := flag.Bool("check", false, "one read-only check, no notifications or state updates")
 	flag.Parse()
-	c,err := loadConfig(*check || *book != "" || *appointments || *authCheck || *cancelID != "")
+	if flag.NArg() != 0 { log.Fatal("unexpected positional arguments") }
+	c, err := loadConfig(*check)
 	if err != nil { log.Fatal(err) }
-	ctx,stop := signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	modes := 0
-	for _, enabled := range []bool{*check, *book != "", *appointments, *authCheck, *cancelID != ""} { if enabled { modes++ } }
-	if modes > 1 { log.Fatal("choose one of -check, -appointments, -auth-check, -book, -cancel") }
-	if *confirmCancel && *cancelID == "" { log.Fatal("-confirm-cancel requires -cancel ID") }
-	if *cancelID != "" { if err := manualCancel(ctx,c,*cancelID,*confirmCancel); err != nil { log.Fatal(err) }; return }
-	if *authCheck {
-		if c.Auth.seed == "" { log.Fatal("PORTAL_REFRESH_TOKEN required for -auth-check") }
-		if err := listAppointments(ctx,c); err != nil { log.Fatal(err) }; return
-	}
-	if *appointments { if err := listAppointments(ctx,c); err != nil { log.Fatal(err) }; return }
-	if *book != "" { if err := manualBook(ctx,c,*book); err != nil { log.Fatal(err) }; return }
-	if !*check { if err := validateMode(c); err != nil { log.Fatal(err) } }
-	if err := run(ctx,c,*check); err != nil { log.Fatal(err) }
+	if err := run(ctx, c, *check); err != nil { log.Fatal(err) }
 }

@@ -12,25 +12,26 @@ var errScreenMissing=errors.New("Telegram screen no longer editable")
 func navButton(label,id string)inlineButton{return inlineButton{Text:label,Data:"nav:"+id}}
 func navCommand(data string)(string,bool){
  commands:=map[string]string{
-  "nav:home":"Меню","nav:check":"Проверить сейчас","nav:slots":"Свободные талоны","nav:records":"Мои записи",
+  "nav:home":"Меню","nav:check":"Проверить сейчас","nav:slots":"Свободные талоны",
   "nav:pause":"Пауза","nav:resume":"Возобновить","nav:stats":"Статистика","nav:settings":"Настройки",
-  "nav:all":"Все новые талоны","nav:earlier":"Только раньше записи","nav:5":"5 мин","nav:10":"10 мин",
+  "nav:all":"Все даты","nav:before":"До даты","nav:range":"Период","nav:5":"5 мин","nav:10":"10 мин",
   "nav:15":"15 мин","nav:30":"30 мин","nav:collapse":"Свернуть",
  }
  cmd,ok:=commands[data];return cmd,ok
 }
 func backRows()[][]inlineButton{
- return [][]inlineButton{{navButton("Мои записи","records"),navButton("Талоны","slots")},{navButton("Меню","home")}}
+ return [][]inlineButton{{navButton("Талоны","slots"),navButton("Меню","home")}}
 }
 func homeRows(paused bool)[][]inlineButton{
  pause:=navButton("Пауза","pause");if paused{pause=navButton("Возобновить","resume")}
- return [][]inlineButton{{navButton("Талоны","slots"),navButton("Мои записи","records")},{navButton("Проверить","check"),pause},{navButton("Статистика","stats"),navButton("Настройки","settings")},{navButton("Свернуть","collapse")}}
+ return [][]inlineButton{{navButton("Талоны","slots"),navButton("Проверить","check")},{pause,navButton("Статистика","stats")},{navButton("Настройки","settings"),navButton("Свернуть","collapse")}}
 }
 func selected(label string,on bool)string{if on{return "✓ "+label};return label}
 func settingsRows(s menuState,c config)[][]inlineButton{
  n:=s.interval(c)/time.Minute
  return [][]inlineButton{
-  {navButton(selected("Все новые",!s.Earlier),"all"),navButton(selected("Раньше записи",s.Earlier),"earlier")},
+  {navButton(selected("Все даты",s.Filter.Mode==""),"all")},
+  {navButton(selected("До даты",s.Filter.Mode=="before"),"before"),navButton(selected("Период",s.Filter.Mode=="range"),"range")},
   {navButton(selected("5 мин",n==5),"5"),navButton(selected("10 мин",n==10),"10")},
   {navButton(selected("15 мин",n==15),"15"),navButton(selected("30 мин",n==30),"30")},
   {navButton("Меню","home")},
@@ -65,13 +66,8 @@ func uiError(e error)string{
  if e==nil{return ""}
  msg:=e.Error()
  switch{
- case strings.Contains(msg,"active booking already exists"):return "Уже есть запись по этой специальности."
- case strings.Contains(msg,"no longer available"):return "Талон уже недоступен."
- case strings.Contains(msg,"booking lock"):return "Запись заблокирована. Проверь личный кабинет."
- case strings.Contains(msg,"refresh suspended"):return "Сессия отклонена порталом. Подробности в логах."
- case strings.Contains(msg,"authorization")||strings.Contains(msg,"session"):return "Не удалось проверить авторизацию."
  case strings.Contains(msg,"rate limit")||strings.Contains(msg,"backoff"):return "Портал временно ограничил запросы."
- case strings.Contains(msg,"confirmed")||strings.Contains(msg,"outcome unknown"):return "Результат не удалось проверить."
- default:return "Не удалось выполнить запрос."
+ case strings.Contains(msg,"HTTP 403")||strings.Contains(msg,"HTTP 401"):return "Портал отказал в доступе к расписанию. Проверь данные ОМС."
+ default:return "Не удалось выполнить запрос. Подробности в логах."
  }
 }

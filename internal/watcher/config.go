@@ -12,7 +12,6 @@ type config struct {
 	Doctor, Department, LPU, Kind, Polis, Birthday, Token, Chat, State string
 	Interval time.Duration
 	Days int
-	Auth *sessionManager
 }
 
 func env(key, fallback string) string {
@@ -42,7 +41,6 @@ func loadConfig(check bool) (config, error) {
 		if _, err := time.Parse("2006-01-02", c.Birthday); err != nil { return c, errors.New("BIRTHDAY must be YYYY-MM-DD") }
 	}
 	if !check && (c.Token == "" || c.Chat == "") { return c, errors.New("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are required") }
-	c.Auth = newSessionManager(c.State, env("PORTAL_AUTHORIZATION", ""), env("PORTAL_REFRESH_TOKEN", ""))
 	return c, nil
 }
 

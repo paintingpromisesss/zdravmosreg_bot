@@ -30,20 +30,16 @@ type detailResponse struct {
  } `json:"schedule"`
 }
 
-func portalRequest(ctx context.Context, c config, method, path string, q url.Values, body io.Reader, account bool) (*http.Request,error) {
+func portalRequest(ctx context.Context, c config, path string, q url.Values) (*http.Request,error) {
  u,err:=url.Parse(apiURL+path)
  if err!=nil { return nil,errors.New("invalid portal endpoint") }
  if q==nil { q=make(url.Values) }
  if c.Polis!="" { q.Set("number",c.Polis); q.Set("birthday",c.Birthday) }
  u.RawQuery=q.Encode()
- req,err:=http.NewRequestWithContext(ctx,method,u.String(),body)
+ req,err:=http.NewRequestWithContext(ctx,http.MethodGet,u.String(),nil)
  if err!=nil { return nil,errors.New("cannot construct portal request") }
  req.Header.Set("Accept","application/json")
- req.Header.Set("Content-Type","application/json")
- if method==http.MethodPost || method==http.MethodDelete { req.Header.Set("Origin","https://zdrav.mosreg.ru") }
  req.Header.Set("User-Agent","ZdravMosregWatcher/0.2")
- // Account authorization is attached by readRecords, after obtaining a valid session.
- if account && c.Auth == nil { return nil, errors.New("account session is not configured") }
  return req,nil
 }
 
@@ -86,7 +82,7 @@ func exactSchedule(ctx context.Context,client *http.Client,c config,summary snap
  for day:=range days {ordered=append(ordered,day)}
  sort.Strings(ordered)
  for _,day:=range ordered {
-  req,err:=portalRequest(ctx,c,http.MethodGet,"/"+url.PathEscape(summary.DoctorID),url.Values{"day":{day}},nil,false)
+  req,err:=portalRequest(ctx,c,"/"+url.PathEscape(summary.DoctorID),url.Values{"day":{day}})
   if err!=nil{return snapshot{},err}
   resp,err:=portalDo(client,req,c)
   if err!=nil{return snapshot{},err}
@@ -97,4 +93,10 @@ func exactSchedule(ctx context.Context,client *http.Client,c config,summary snap
   for k,n:=range slots {summary.Counts[k]=n}
  }
  return summary,nil
+}
+
+func slotTime(key string)(time.Time,error){
+ parts:=strings.Split(key," | ")
+ if len(parts)!=3{return time.Time{},errors.New("invalid slot")}
+ return time.ParseInLocation(layout,parts[0]+"T"+parts[1],msk)
 }

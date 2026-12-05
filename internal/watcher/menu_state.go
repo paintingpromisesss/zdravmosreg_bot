@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -13,7 +12,7 @@ import (
 type menuState struct {
  PanelID int64 `json:"panel_id,omitempty"`
  Paused bool `json:"paused"`
- Earlier bool `json:"earlier_only"`
+ Filter dateFilter `json:"date_filter"`
  IntervalMinutes int `json:"interval_minutes"`
  Last snapshot `json:"last_observed"`
  LastAt time.Time `json:"last_observed_at"`
@@ -32,6 +31,7 @@ func loadMenu(c config)(menuState,error){
  if os.IsNotExist(e){return s,nil}
  if e!=nil{return s,errors.New("cannot read menu state")}
  if json.Unmarshal(b,&s)!=nil || s.IntervalMinutes<0 || s.IntervalMinutes>1440{return s,errors.New("invalid menu state")}
+ if !s.Filter.valid(){return s,errors.New("invalid saved date filter")}
  return s,nil
 }
 func saveMenu(c config,s menuState)error{
@@ -62,27 +62,4 @@ func (s *menuState) observe(now time.Time,current snapshot){
  }
  if len(s.Events)>500{s.Events=append([]slotEvent(nil),s.Events[len(s.Events)-500:]...)}
  s.Last=current;s.LastAt=now;s.Samples++
-}
-func earlierCutoff(records []record,department string,now time.Time)(time.Time,error){
- var cutoff time.Time
- for _,r:=range records{
-  if normalize(r.Status)!="активный"{continue}
-  dep:=strings.Trim(string(r.Doctor.Department),"\"")
-  if dep==""||dep=="null"{return time.Time{},errors.New("active record has unknown specialty")}
-  if dep!=department{continue}
-  if len(r.Date)<10{return time.Time{},errors.New("active record date missing")}
-  t,e:=time.ParseInLocation(layout,r.Date[:10]+"T"+r.Time,msk)
-  if e!=nil{return time.Time{},errors.New("active record time invalid")}
-  if t.After(now)&&(cutoff.IsZero()||t.Before(cutoff)){cutoff=t}
- }
- return cutoff,nil
-}
-func filterEarlier(s snapshot,cutoff time.Time)snapshot{
- s.Scope+="|earlier:"+cutoff.Format(layout)
- out:=make(map[string]int)
- for k,n:=range s.Counts{
-  if t,e:=slotTime(k);e==nil&&(cutoff.IsZero()||t.Before(cutoff)){out[k]=n}
- }
- s.Counts=out
- return s
 }
